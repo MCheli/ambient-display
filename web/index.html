@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home Display</title>
+<style>
+  :root {
+    --bg: #0b0d10;
+    --panel: #12161b;
+    --panel-2: #171c22;
+    --line: #232a33;
+    --text: #e8ecf1;
+    --muted: #8a95a3;
+    --faint: #56606c;
+    --accent: #7cc4ff;
+    --today: #ffd166;
+    --bday: #ff8fab;
+    --good: #7ee0a1;
+    --warn: #ffb86b;
+    --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased; overflow: hidden; cursor: none; }
+  /* Whole canvas drifts a few pixels every few minutes to avoid burn-in */
+  #stage { position: absolute; inset: 0; padding: 3.2vh 2.6vw; display: grid;
+    grid-template-columns: 1.15fr 1fr; grid-template-rows: auto 1fr; gap: 2.4vh 2.2vw;
+    transition: transform 4s ease-in-out; }
+
+  /* ---------- Hero: date + clock ---------- */
+  #hero { grid-column: 1 / 3; display: flex; align-items: flex-end; justify-content: space-between;
+    border-bottom: 1px solid var(--line); padding-bottom: 2vh; }
+  #weekday { font-size: 3.4vh; color: var(--muted); letter-spacing: .02em; }
+  #bigdate { font-size: 11vh; font-weight: 600; line-height: .95; letter-spacing: -.02em; }
+  #bigdate .yr { color: var(--faint); font-weight: 300; }
+  #monthbar { margin-top: 1.4vh; width: 34vw; height: .7vh; background: var(--line); border-radius: 1vh; overflow: hidden; }
+  #monthbar > div { height: 100%; background: linear-gradient(90deg, var(--accent), var(--today)); border-radius: 1vh; }
+  #monthnote { margin-top: .8vh; font-size: 2vh; color: var(--muted); }
+  #clockbox { text-align: right; }
+  #clock { font-size: 13vh; font-weight: 200; line-height: .9; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
+  #ampm { font-size: 4vh; color: var(--muted); margin-left: .6vw; font-weight: 300; }
+  #nowweather { font-size: 3vh; color: var(--muted); margin-top: 1vh; }
+  #nowweather b { color: var(--text); font-weight: 500; }
+
+  /* ---------- Calendars ---------- */
+  #cals { display: grid; grid-template-rows: 1.55fr 1fr; gap: 2.4vh; min-height: 0; }
+  .cal { background: var(--panel); border: 1px solid var(--line); border-radius: 1.6vh; padding: 2vh 1.6vw; display: flex; flex-direction: column; min-height: 0; }
+  .cal h2 { margin: 0 0 1.2vh; font-size: 3vh; font-weight: 600; }
+  .cal h2 span { color: var(--faint); font-weight: 400; }
+  .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: .5vh .4vw; flex: 1; align-content: stretch; }
+  .dow { font-size: 1.6vh; color: var(--faint); text-transform: uppercase; letter-spacing: .08em; text-align: center; }
+  .d { position: relative; display: flex; align-items: flex-start; justify-content: flex-end; padding: .6vh .5vw;
+    border-radius: 1vh; font-size: 2.4vh; font-variant-numeric: tabular-nums; color: var(--text); background: var(--panel-2); }
+  .d.out { background: transparent; color: transparent; }
+  .d.past { color: var(--faint); background: transparent; }
+  .d.wk { color: var(--muted); }
+  .d.today { background: var(--today); color: #111; font-weight: 700; }
+  .d .dots { position: absolute; left: .5vw; bottom: .6vh; display: flex; gap: .25vw; }
+  .d .dot { width: .8vh; height: .8vh; border-radius: 50%; background: var(--accent); }
+  .d .dot.bday { background: var(--bday); }
+  .d.today .dot { outline: 2px solid #111; }
+  .small-cals { display: grid; grid-template-columns: 1fr 1fr; gap: 2.4vh 1.6vw; min-height: 0; }
+  .small-cals .cal { padding: 1.6vh 1.2vw; }
+  .small-cals .cal h2 { font-size: 2.3vh; margin-bottom: .8vh; }
+  .small-cals .d { font-size: 1.7vh; padding: .3vh .3vw; border-radius: .7vh; justify-content: center; align-items: center; }
+  .small-cals .dow { font-size: 1.2vh; }
+  .small-cals .d .dots { left: 50%; transform: translateX(-50%); bottom: .15vh; }
+  .small-cals .d .dot { width: .55vh; height: .55vh; }
+
+  /* ---------- Right column ---------- */
+  #right { display: grid; grid-template-rows: 1.25fr 1fr; gap: 2.4vh; min-height: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 1.6vh; padding: 2vh 1.6vw; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .card h3 { margin: 0 0 1.4vh; font-size: 2vh; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; display: flex; justify-content: space-between; }
+  .card h3 .sub { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--faint); }
+
+  #events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1.5vh; overflow: hidden; }
+  .ev { display: grid; grid-template-columns: 10.5vw 1fr auto; align-items: baseline; gap: 1vw; font-size: 2.6vh; }
+  .ev .when { white-space: nowrap; }
+  .ev .when { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 2.1vh; }
+  .ev .when b { color: var(--text); font-weight: 600; }
+  .ev .what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ev .tag { font-size: 1.7vh; color: var(--faint); }
+  .ev.bday .what::before { content: "🎂 "; }
+  .ev.bday .what { color: var(--bday); }
+  .ev.hol .what { color: var(--good); }
+  .ev.soon .when b { color: var(--today); }
+  .divider { font-size: 1.6vh; color: var(--faint); text-transform: uppercase; letter-spacing: .1em; margin-top: .6vh; border-top: 1px solid var(--line); padding-top: .9vh; }
+
+  /* rotating panel */
+  #rotor { position: relative; }
+  #rotor .slide { position: absolute; inset: 2vh 1.6vw; opacity: 0; transition: opacity 1.2s ease; display: flex; flex-direction: column; }
+  #rotor .slide.on { opacity: 1; }
+  #rotor .pips { position: absolute; left: 50%; transform: translateX(-50%); bottom: .9vh; display: flex; gap: .5vw; }
+  #rotor .slide { bottom: 3.4vh; }
+  #rotor .pip { width: .9vh; height: .9vh; border-radius: 50%; background: var(--line); }
+  #rotor .pip.on { background: var(--accent); }
+
+  .wx-days { display: grid; grid-template-columns: repeat(6, 1fr); gap: .8vw; flex: 1; align-items: stretch; }
+  .wx-day { background: var(--panel-2); border-radius: 1.2vh; padding: 1.4vh .6vw; text-align: center; display: flex; flex-direction: column; justify-content: space-between; }
+  .wx-day .n { font-size: 1.9vh; color: var(--muted); }
+  .wx-day .i { font-size: 4.4vh; line-height: 1; }
+  .wx-day .t { font-size: 2.4vh; font-variant-numeric: tabular-nums; }
+  .wx-day .t span { color: var(--faint); }
+  .wx-day .p { font-size: 1.6vh; color: var(--accent); }
+
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1vh .8vw; flex: 1; }
+  .tile { background: var(--panel-2); border-radius: 1.2vh; padding: 1.4vh .9vw; display: flex; flex-direction: column; justify-content: space-between; }
+  .tile .k { font-size: 1.7vh; color: var(--muted); }
+  .tile .v { font-size: 3.6vh; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .tile .v small { font-size: 1.9vh; color: var(--faint); font-weight: 400; }
+  .ok { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+
+  .tasklist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1vh; }
+  .tasklist li { font-size: 2.4vh; display: flex; gap: .8vw; align-items: baseline; }
+  .tasklist li::before { content: ""; width: 1.4vh; height: 1.4vh; border: 2px solid var(--faint); border-radius: .4vh; flex: none; transform: translateY(.15vh); }
+  .tasklist .cat { font-size: 1.6vh; color: var(--faint); margin-left: auto; }
+
+  #footer { position: absolute; left: 2.6vw; bottom: 1vh; font-size: 1.3vh; color: var(--faint); }
+  #sample { color: var(--warn); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <section id="hero">
+    <div>
+      <div id="weekday"></div>
+      <div id="bigdate"></div>
+      <div id="monthbar"><div></div></div>
+      <div id="monthnote"></div>
+    </div>
+    <div id="clockbox">
+      <div><span id="clock"></span><span id="ampm"></span></div>
+      <div id="nowweather">&nbsp;</div>
+    </div>
+  </section>
+
+  <section id="cals">
+    <div class="cal" id="cal0"></div>
+    <div class="small-cals"><div class="cal" id="cal1"></div><div class="cal" id="cal2"></div></div>
+  </section>
+
+  <section id="right">
+    <div class="card">
+      <h3>Coming up <span class="sub" id="evsub"></span></h3>
+      <ul id="events"></ul>
+    </div>
+    <div class="card" id="rotor">
+      <div class="pips" id="pips"></div>
+    </div>
+  </section>
+</div>
+<div id="footer"><span id="sample"></span> <span id="updated"></span></div>
+
+<script>
+// ---------------------------------------------------------------------------
+// Data. The page asks the local server for /api/dashboard.json; until that
+// exists (or if it fails) it shows clearly-labelled sample data.
+// Weather comes straight from Open-Meteo (public, no key).
+// ---------------------------------------------------------------------------
+const LAT = 42.2611, LON = -71.4636;       // Ashland, MA
+const ROTATE_MS = 20000;
+
+function d(offsetDays, h, m) { const x = new Date(); x.setHours(h ?? 0, m ?? 0, 0, 0); x.setDate(x.getDate() + offsetDays); return x.toISOString(); }
+const SAMPLE = {
+  sample: true,
+  events: [
+    { start: d(0, 18, 30), title: "Dinner at Mom & Dad's", allDay: false },
+    { start: d(1),  title: "Sarah", kind: "birthday", allDay: true },
+    { start: d(2, 9, 0), title: "Dentist", allDay: false },
+    { start: d(4),  title: "Trash & recycling", allDay: true },
+    { start: d(6),  title: "Halloween", kind: "holiday", allDay: true },
+    { start: d(9),  title: "Uncle Rob", kind: "birthday", allDay: true },
+    { start: d(12, 19, 0), title: "Trivia night", allDay: false },
+    { start: d(17), title: "Veterans Day", kind: "holiday", allDay: true },
+    { start: d(23), title: "Grandma", kind: "birthday", allDay: true },
+    { start: d(31), title: "Thanksgiving", kind: "holiday", allDay: true },
+    { start: d(44), title: "Alex & Jamie", kind: "birthday", allDay: true },
+    { start: d(58), title: "Christmas", kind: "holiday", allDay: true },
+  ],
+  home: { inside: "68°", outside: null, people: "Mark home", power: "1.8 kW", solar: null, doors: "All closed", nas: "12% used" },
+  tasks: [ { title: "Call plumber about water heater", cat: "Personal" }, { title: "Renew car registration", cat: "Personal" },
+           { title: "Review Q4 roadmap draft", cat: "Work" }, { title: "Order furnace filters", cat: "Personal" } ],
+  homelab: { up: "31/31", monitors: "18/18", backup: "OK 02:40", disk: "81%", alerts: 0 },
+};
+
+let DATA = SAMPLE, WX = null;
+
+async function loadData() {
+  try {
+    const r = await fetch("/api/dashboard.json", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    DATA = await r.json(); DATA.sample = false;
+  } catch (e) { DATA = SAMPLE; }
+  document.getElementById("sample").textContent = DATA.sample ? "SAMPLE DATA ·" : "";
+  renderCalendars(); renderEvents(); renderRotor();
+}
+
+async function loadWeather() {
+  try {
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,weather_code,apparent_temperature&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&temperature_unit=fahrenheit&timezone=America%2FNew_York&forecast_days=6`;
+    const r = await fetch(u); WX = await r.json();
+  } catch (e) { WX = null; }
+  renderNowWeather(); renderRotor();
+}
+
+// ---------------------------------------------------------------------------
+const WMO = { 0:["☀️","Clear"],1:["🌤️","Mostly clear"],2:["⛅","Partly cloudy"],3:["☁️","Cloudy"],45:["🌫️","Fog"],48:["🌫️","Fog"],
+  51:["🌦️","Drizzle"],53:["🌦️","Drizzle"],55:["🌦️","Drizzle"],61:["🌧️","Rain"],63:["🌧️","Rain"],65:["🌧️","Heavy rain"],
+  66:["🌧️","Freezing rain"],67:["🌧️","Freezing rain"],71:["🌨️","Snow"],73:["🌨️","Snow"],75:["❄️","Heavy snow"],77:["🌨️","Snow"],
+  80:["🌦️","Showers"],81:["🌧️","Showers"],82:["⛈️","Heavy showers"],85:["🌨️","Snow showers"],86:["🌨️","Snow showers"],95:["⛈️","Thunderstorm"],96:["⛈️","Thunderstorm"],99:["⛈️","Thunderstorm"] };
+const wmo = c => WMO[c] || ["·",""];
+const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+
+function tick() {
+  const now = new Date();
+  const h = now.getHours(), m = now.getMinutes();
+  document.getElementById("clock").textContent = `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")}`;
+  document.getElementById("ampm").textContent = h < 12 ? "AM" : "PM";
+  document.getElementById("weekday").textContent = now.toLocaleDateString("en-US", { weekday: "long" });
+  document.getElementById("bigdate").innerHTML = `${MONTHS[now.getMonth()]} ${now.getDate()}<span class="yr">, ${now.getFullYear()}</span>`;
+  const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const frac = (now.getDate() - 1 + (h * 60 + m) / 1440) / dim;
+  document.querySelector("#monthbar > div").style.width = `${(frac * 100).toFixed(1)}%`;
+  const left = dim - now.getDate();
+  const doy = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 864e5);
+  document.getElementById("monthnote").textContent =
+    `Day ${now.getDate()} of ${dim} · ${left === 0 ? "last day of the month" : left + (left === 1 ? " day" : " days") + " left"} · week ${isoWeek(now)} · day ${doy} of the year`;
+  if (m === 0 && now.getSeconds() < 2) renderCalendars();   // roll over at midnight
+}
+function isoWeek(dt) { const t = new Date(Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate())); const n = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - n); const y = new Date(Date.UTC(t.getUTCFullYear(), 0, 1)); return Math.ceil(((t - y) / 864e5 + 1) / 7); }
+
+function eventsOn(day) { return (DATA.events || []).filter(e => sameDay(new Date(e.start), day)); }
+
+function renderMonth(el, year, month, big) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const first = new Date(year, month, 1), dim = new Date(year, month + 1, 0).getDate();
+  let html = `<h2>${MONTHS[month]} <span>${year}</span></h2><div class="grid">`;
+  html += DOW.map(x => `<div class="dow">${big ? x : x[0]}</div>`).join("");
+  for (let i = 0; i < first.getDay(); i++) html += `<div class="d out"></div>`;
+  for (let day = 1; day <= dim; day++) {
+    const dt = new Date(year, month, day);
+    const evs = eventsOn(dt);
+    const cls = ["d"];
+    if (sameDay(dt, today)) cls.push("today"); else if (dt < today) cls.push("past");
+    if (dt.getDay() === 0 || dt.getDay() === 6) cls.push("wk");
+    const dots = evs.slice(0, 3).map(e => `<span class="dot ${e.kind === "birthday" ? "bday" : ""}"></span>`).join("");
+    html += `<div class="${cls.join(" ")}">${day}${dots ? `<span class="dots">${dots}</span>` : ""}</div>`;
+  }
+  const cells = first.getDay() + dim, rows = Math.ceil(cells / 7);
+  for (let i = cells; i < rows * 7; i++) html += `<div class="d out"></div>`;
+  el.innerHTML = html + "</div>";
+  el.querySelector(".grid").style.gridTemplateRows = `auto repeat(${rows}, 1fr)`;
+}
+function renderCalendars() {
+  const n = new Date();
+  for (let i = 0; i < 3; i++) { const t = new Date(n.getFullYear(), n.getMonth() + i, 1); renderMonth(document.getElementById("cal" + i), t.getFullYear(), t.getMonth(), i === 0); }
+}
+
+function renderEvents() {
+  const now = new Date(), start = new Date(now); start.setHours(0, 0, 0, 0);
+  const horizon = new Date(start); horizon.setDate(horizon.getDate() + 60);
+  const evs = (DATA.events || []).map(e => ({ ...e, dt: new Date(e.start) }))
+    .filter(e => e.dt >= start && e.dt < horizon && (e.allDay || e.dt > now - 36e5)).sort((a, b) => a.dt - b.dt).slice(0, 11);
+  const ul = document.getElementById("events"); ul.innerHTML = "";
+  let shownDivider = false;
+  for (const e of evs) {
+    const days = Math.round((new Date(e.dt).setHours(0,0,0,0) - start) / 864e5);
+    if (!shownDivider && days > 14) { ul.insertAdjacentHTML("beforeend", `<li class="divider">Later</li>`); shownDivider = true; }
+    const rel = days === 0 ? "Today" : days === 1 ? "Tomorrow" : days < 7 ? DOW[e.dt.getDay()] : `${MONTHS[e.dt.getMonth()].slice(0,3)} ${e.dt.getDate()}`;
+    const time = e.allDay ? "" : e.dt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    const tag = days >= 2 && days < 7 ? `${MONTHS[e.dt.getMonth()].slice(0,3)} ${e.dt.getDate()}` : (days >= 7 ? `in ${days} days` : "");
+    const cls = ["ev", e.kind === "birthday" ? "bday" : "", e.kind === "holiday" ? "hol" : "", days <= 1 ? "soon" : ""].join(" ");
+    ul.insertAdjacentHTML("beforeend", `<li class="${cls}"><span class="when"><b>${rel}</b>${time ? " " + time : ""}</span><span class="what">${escapeHtml(e.title)}</span><span class="tag">${tag}</span></li>`);
+  }
+  const bdays = evs.filter(e => e.kind === "birthday").length;
+  document.getElementById("evsub").textContent = `next 60 days${bdays ? ` · ${bdays} birthday${bdays > 1 ? "s" : ""}` : ""}`;
+}
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function renderNowWeather() {
+  const el = document.getElementById("nowweather");
+  if (!WX || !WX.current) { el.innerHTML = "&nbsp;"; return; }
+  const c = WX.current, [icon, label] = wmo(c.weather_code), dy = WX.daily;
+  el.innerHTML = `${icon} <b>${Math.round(c.temperature_2m)}°</b> ${label} · feels ${Math.round(c.apparent_temperature)}° · H ${Math.round(dy.temperature_2m_max[0])}° L ${Math.round(dy.temperature_2m_min[0])}°`;
+}
+
+// ---- Rotating panel: weather → home → tasks → homelab ----
+let slideIdx = 0;
+function slides() {
+  const out = [];
+  if (WX && WX.daily) {
+    const dy = WX.daily;
+    const days = dy.time.map((t, i) => { const dt = new Date(t + "T12:00"); const [ic] = wmo(dy.weather_code[i]);
+      return `<div class="wx-day"><div class="n">${i === 0 ? "Today" : DOW[dt.getDay()]}</div><div class="i">${ic}</div>
+        <div class="t">${Math.round(dy.temperature_2m_max[i])}° <span>${Math.round(dy.temperature_2m_min[i])}°</span></div>
+        <div class="p">${dy.precipitation_probability_max[i] ?? 0}% rain</div></div>`; }).join("");
+    out.push(`<h3>Weather <span class="sub">Ashland · next 6 days</span></h3><div class="wx-days">${days}</div>`);
+  }
+  const h = DATA.home || {};
+  out.push(`<h3>Home <span class="sub">Home Assistant</span></h3><div class="tiles">
+    ${tile("Inside", h.inside)}${tile("Who's home", h.people)}${tile("Power now", h.power)}
+    ${tile("Doors", h.doors, h.doors && /closed/i.test(h.doors) ? "ok" : "warn")}${tile("NAS", h.nas)}${tile("Outside", h.outside ?? (WX?.current ? Math.round(WX.current.temperature_2m) + "°" : "—"))}</div>`);
+  const t = (DATA.tasks || []).slice(0, 6);
+  out.push(`<h3>Open tasks <span class="sub">this cycle</span></h3><ul class="tasklist">${t.map(x => `<li>${escapeHtml(x.title)}<span class="cat">${escapeHtml(x.cat || "")}</span></li>`).join("") || "<li>Nothing open 🎉</li>"}</ul>`);
+  const l = DATA.homelab || {};
+  out.push(`<h3>Homelab <span class="sub">83rr-poweredge</span></h3><div class="tiles">
+    ${tile("Containers", l.up, "ok")}${tile("Monitors", l.monitors, "ok")}${tile("Last backup", l.backup, /OK/.test(l.backup || "") ? "ok" : "bad")}
+    ${tile("Storage", l.disk)}${tile("Alerts", String(l.alerts ?? "—"), l.alerts ? "bad" : "ok")}${tile("NAS", h.nas)}</div>`);
+  return out;
+}
+function tile(k, v, cls) { return `<div class="tile"><div class="k">${k}</div><div class="v ${cls || ""}">${v ?? "—"}</div></div>`; }
+function renderRotor() {
+  const rotor = document.getElementById("rotor"), s = slides();
+  rotor.querySelectorAll(".slide").forEach(x => x.remove());
+  s.forEach((html, i) => rotor.insertAdjacentHTML("beforeend", `<div class="slide ${i === slideIdx % s.length ? "on" : ""}">${html}</div>`));
+  document.getElementById("pips").innerHTML = s.map((_, i) => `<span class="pip ${i === slideIdx % s.length ? "on" : ""}"></span>`).join("");
+}
+function rotate() { slideIdx++; renderRotor(); }
+
+// ---- Burn-in protection: drift the stage a few px every 3 minutes ----
+function drift() { const x = Math.round(Math.random() * 16 - 8), y = Math.round(Math.random() * 12 - 6); document.getElementById("stage").style.transform = `translate(${x}px, ${y}px)`; }
+
+function stamp() { document.getElementById("updated").textContent = "updated " + new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); }
+
+tick(); renderCalendars(); renderEvents(); renderRotor(); loadData(); loadWeather(); stamp();
+setInterval(tick, 1000);
+setInterval(rotate, ROTATE_MS);
+setInterval(() => { loadData(); stamp(); }, 5 * 60e3);
+setInterval(loadWeather, 15 * 60e3);
+setInterval(drift, 3 * 60e3);
+// If anything leaks memory over days, a nightly reload keeps it fresh.
+setInterval(() => { const n = new Date(); if (n.getHours() === 3 && n.getMinutes() === 30) location.reload(); }, 60e3);
+</script>
+</body>
+</html>
