@@ -55,14 +55,14 @@ const stage = document.getElementById("stage");
 const pin = new URLSearchParams(location.search).get("slide");
 let config = null, idx = -1, current = null, timer = null;
 
-let build = null;
+let pageBuild = null;
 async function loadConfig() {
   try {
     const c = await (await fetch("/api/config", { cache: "no-store" })).json();
     if (!c.error) {
       // A new version of the page or server shipped: reload so the screen never runs stale code.
-      if (build && c._build && c._build !== build) { location.reload(); return config; }
-      build = build || c._build; config = c;
+      if (pageBuild && c._build && c._build !== pageBuild) { location.reload(); return config; }
+      pageBuild = pageBuild || c._build; config = c;
     }
   } catch (e) { /* keep the previous config */ }
   return config;

@@ -50,7 +50,10 @@ def clear_cache() -> None:
 
 def kill_strays() -> None:
     """Chrome helpers sometimes outlive the main process; anything still using the kiosk profile goes."""
-    subprocess.run(["/usr/bin/pkill", "-f", f"--user-data-dir={PROFILE}"], capture_output=True)
+    # pattern must not start with "-" (pkill would read it as an option); the profile dir name is unique enough
+    subprocess.run(["/usr/bin/pkill", "-f", "ambient-display/kiosk-chrome"], capture_output=True)
+    time.sleep(1)
+    subprocess.run(["/usr/bin/pkill", "-9", "-f", "ambient-display/kiosk-chrome"], capture_output=True)
 
 
 def show() -> subprocess.Popen:
@@ -60,7 +63,8 @@ def show() -> subprocess.Popen:
     args = [CHROME, f"--user-data-dir={PROFILE}", "--kiosk", f"--app={URL}", "--no-first-run",
             "--no-default-browser-check", "--noerrdialogs", "--disable-session-crashed-bubble",
             "--disable-features=Translate,MediaRouter", "--autoplay-policy=no-user-gesture-required",
-            "--hide-crash-restore-bubble", "--disk-cache-size=1"]
+            "--hide-crash-restore-bubble", "--disk-cache-size=1",
+            "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9223"]  # local only; lets us inspect what the kiosk shows
     print(time.strftime("%F %T"), "idle", f"{idle_seconds():.0f}s", "-> showing display", flush=True)
     p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     # Hold a "prevent display sleep" assertion for as long as the kiosk window lives. macOS will not

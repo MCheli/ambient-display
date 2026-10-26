@@ -52,6 +52,8 @@ Secrets come from the read-only 1Password service account (token in the login Ke
 - **A new kind of slide:** add `web/slides/<type>.js` exporting `render(el, data, slide)` (return `{ tick }` for a per-second update), and if it needs new data, add a function to `SOURCES` in `server.py` and restart the server (`launchctl kickstart -k gui/$(id -u)/com.markcheli.ambient-display`).
 - **Preview one slide:** `http://127.0.0.1:8765/?slide=<id>` (no fade). Render it headless at the monitor's size with Chrome `--headless=new --window-size=2560,1440 --screenshot=out.png`.
 
+- **Check the real screen:** `.venv/bin/python check_kiosk.py` opens the kiosk window (if it isn't up), reads the slideshow state and any JavaScript errors through Chrome's local debugging port (127.0.0.1:9223), and closes it again. Run `node --check` on changed `.js` files first; a syntax error blanks the whole display.
+
 `data/` is git-ignored because it holds personal names and dates.
 
 ## Running
