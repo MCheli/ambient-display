@@ -1,0 +1,86 @@
+"""Screen-saver-style launcher for the home display.
+
+Watches the Mac's HID idle time. After IDLE_MINUTES with no keyboard or mouse input it
+opens http://127.0.0.1:8765/ in a full-screen Chrome kiosk window (separate profile, so
+it never touches the everyday Chrome or the Claude extension). As soon as there is input
+again it closes that window. Replaces WebViewScreenSaver, whose Homebrew cask was
+disabled on 2026-10-12 for failing Gatekeeper.
+
+Run by the LaunchAgent com.markcheli.ambient-kiosk. Logs to stdout.
+"""
+from __future__ import annotations
+
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+IDLE_MINUTES = float(os.environ.get("AMBIENT_IDLE_MINUTES", "5"))
+URL = os.environ.get("AMBIENT_URL", "http://127.0.0.1:8765/")
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+PROFILE = Path.home() / "Library/Application Support/ambient-display/kiosk-chrome"
+POLL_S = 2.0
+WAKE_IDLE_S = 3.0  # idle time below this while showing = someone touched the Mac
+
+
+def idle_seconds() -> float:
+    out = subprocess.run(["/usr/sbin/ioreg", "-c", "IOHIDSystem", "-d", "4"], capture_output=True, text=True).stdout
+    m = re.search(r'"HIDIdleTime" = (\d+)', out)
+    return int(m.group(1)) / 1e9 if m else 0.0
+
+
+def server_up() -> bool:
+    try:
+        urllib.request.urlopen(URL + "healthz", timeout=3).read()
+        return True
+    except Exception:
+        return False
+
+
+def show() -> subprocess.Popen:
+    PROFILE.mkdir(parents=True, exist_ok=True)
+    args = [CHROME, f"--user-data-dir={PROFILE}", "--kiosk", f"--app={URL}", "--no-first-run",
+            "--no-default-browser-check", "--noerrdialogs", "--disable-session-crashed-bubble",
+            "--disable-features=Translate,MediaRouter", "--autoplay-policy=no-user-gesture-required",
+            "--hide-crash-restore-bubble"]
+    print(time.strftime("%F %T"), "idle", f"{idle_seconds():.0f}s", "-> showing display", flush=True)
+    return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def hide(p: subprocess.Popen) -> None:
+    print(time.strftime("%F %T"), "input detected -> hiding display", flush=True)
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+        p.wait(timeout=5)
+    except Exception:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except Exception:
+            pass
+
+
+def main() -> None:
+    proc: subprocess.Popen | None = None
+    shown_at = 0.0
+    signal.signal(signal.SIGTERM, lambda *_: (proc and hide(proc), sys.exit(0)))
+    print(time.strftime("%F %T"), f"watching idle (threshold {IDLE_MINUTES} min)", flush=True)
+    while True:
+        idle = idle_seconds()
+        if proc is None:
+            if idle >= IDLE_MINUTES * 60 and server_up():
+                proc, shown_at = show(), time.time()
+        else:
+            if proc.poll() is not None:          # window closed by hand or crashed
+                proc = None
+            elif time.time() - shown_at > 4 and idle < WAKE_IDLE_S:
+                hide(proc)
+                proc = None
+        time.sleep(POLL_S)
+
+
+if __name__ == "__main__":
+    main()

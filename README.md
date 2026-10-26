@@ -1,6 +1,8 @@
 # ambient-display
 
-Full-screen "home display" for the Mac mini (Marks-Mac-Mini), shown as its screen saver. Replaces the old DAKboard.
+Full-screen "home display" for the Mac mini (Marks-Mac-Mini), shown full-screen whenever the Mac has been idle for 5 minutes, like a screen saver. Replaces the old DAKboard.
+
+Why not a real screen saver: the WebViewScreenSaver Homebrew cask was disabled on 2026-10-12 because it fails Gatekeeper, and bypassing Gatekeeper is off the table. `idle_kiosk.py` watches the HID idle time and opens the page in a separate-profile Chrome window in kiosk mode, then closes it on the first keyboard or mouse input.
 
 ![Home display](docs/mockup-2026-10-25.png)
 
@@ -15,7 +17,7 @@ Full-screen "home display" for the Mac mini (Marks-Mac-Mini), shown as its scree
 ## How it works
 
 ```
-WebViewScreenSaver ──> http://127.0.0.1:8765/  ──> web/index.html
+idle_kiosk.py (Chrome kiosk after 5 idle min) ──> http://127.0.0.1:8765/  ──> web/index.html
                                    └── /api/dashboard.json  <── server.py (refresh every 5 min)
 ```
 
@@ -43,7 +45,7 @@ open http://127.0.0.1:8765/                                      # preview
 open "http://127.0.0.1:8765/?slide=3"                           # preview a rotating slide
 ```
 
-As a login item: `launchd/com.markcheli.ambient-display.plist` (RunAtLoad, KeepAlive, logs in `~/Library/Logs/ambient-display/`).
+As login items: `./install.sh` loads `launchd/com.markcheli.ambient-display.plist` (server) and `launchd/com.markcheli.ambient-kiosk.plist` (idle watcher), both RunAtLoad and KeepAlive, logs in `~/Library/Logs/ambient-display/`. `./install.sh --uninstall` removes them. Change the idle delay with `AMBIENT_IDLE_MINUTES` in the kiosk plist.
 
 ## Going live on the personal calendar
 
