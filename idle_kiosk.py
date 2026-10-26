@@ -48,7 +48,13 @@ def show() -> subprocess.Popen:
             "--disable-features=Translate,MediaRouter", "--autoplay-policy=no-user-gesture-required",
             "--hide-crash-restore-bubble"]
     print(time.strftime("%F %T"), "idle", f"{idle_seconds():.0f}s", "-> showing display", flush=True)
-    return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    # Hold a "prevent display sleep" assertion for as long as the kiosk window lives. macOS will not
+    # start its own screen saver (and screen lock) on top of the display while this is held.
+    # caffeinate -w exits by itself when the Chrome process ends.
+    subprocess.Popen(["/usr/bin/caffeinate", "-d", "-w", str(p.pid)],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return p
 
 
 def hide(p: subprocess.Popen) -> None:
