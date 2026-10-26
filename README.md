@@ -1,8 +1,56 @@
 # ambient-display
 
-Full-screen "home display" page for the Mac mini, shown as its screen saver (DAKboard replacement).
+Full-screen "home display" for the Mac mini (Marks-Mac-Mini), shown as its screen saver. Replaces the old DAKboard.
 
-- `web/index.html`: the page. Big date and month progress, this month plus the next two, upcoming events and birthdays, live clock and weather (Open-Meteo), and a rotating panel (weather, Home Assistant, tasks, homelab).
-- Data comes from `/api/dashboard.json` served by a small local server (to do). Until then the page shows clearly labelled sample data.
+![Home display](docs/mockup-2026-10-25.png)
 
-Status: mockup, 2026-10-25. See `docs/mockup-2026-10-25.png`.
+## What it shows
+
+- **Date and time:** large date, month progress bar, week and day of year, live clock, current weather.
+- **Calendars:** this month plus the next two, with dots for events (blue) and birthdays or anniversaries (pink).
+- **Coming up:** the next 60 days of events, holidays, birthdays and anniversaries.
+- **Rotating panel, every 20 s:** 6-day weather, Home (indoor temperature, who's home, power, door locks, NAS, outside), open tasks, homelab (containers, Uptime Kuma monitors, last backup, server storage, NAS).
+- **Always-on care:** the layout drifts a few pixels every 3 minutes against burn-in; data refreshes every 5 minutes; the page reloads nightly at 03:30.
+
+## How it works
+
+```
+WebViewScreenSaver ──> http://127.0.0.1:8765/  ──> web/index.html
+                                   └── /api/dashboard.json  <── server.py (refresh every 5 min)
+```
+
+`server.py` (Python 3, stdlib plus `icalendar` and `recurring-ical-events` in `.venv`) aggregates:
+
+| Source | How |
+|---|---|
+| US holidays | Google's public holiday iCal |
+| Personal calendar | private iCal URL from 1Password `op://Agents/Google Calendar iCal (personal)/credential`; until that item exists, `data/events-snapshot.json` |
+| Birthdays, anniversaries | `data/annual.json` (yearly; edit by hand) |
+| Home | Home Assistant REST, token `op://Agents/HA agent token/credential` |
+| Tasks | tasks.markcheli.com, key `op://Agents/Tasks API key/credential` |
+| Homelab | Uptime Kuma public status page; `ssh 83rr-poweredge` every 30 min for containers, last backup, `/storage` use |
+| Weather | Open-Meteo, fetched by the page itself (no key) |
+
+Secrets are read with the read-only 1Password service account (token in the login Keychain item `OP_SERVICE_ACCOUNT_TOKEN`), kept in memory, never logged. Every source fails soft; failures show in the footer.
+
+`data/` is git-ignored because it holds personal names and dates.
+
+## Running
+
+```bash
+cd ~/repos/ambient-display && .venv/bin/python server.py        # foreground
+open http://127.0.0.1:8765/                                      # preview
+open "http://127.0.0.1:8765/?slide=3"                           # preview a rotating slide
+```
+
+As a login item: `launchd/com.markcheli.ambient-display.plist` (RunAtLoad, KeepAlive, logs in `~/Library/Logs/ambient-display/`).
+
+## Going live on the personal calendar
+
+Copy "Secret address in iCal format" from Google Calendar → Settings → Mark's Personal Calendar → Integrate calendar, then on the Mac mini:
+
+```bash
+~/.local/bin/op-item-store.sh "Google Calendar iCal (personal)"
+```
+
+Restart the server; the footer stops mentioning the snapshot.

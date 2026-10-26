@@ -84,6 +84,8 @@
   .ev .tag { font-size: 1.7vh; color: var(--faint); }
   .ev.bday .what::before { content: "🎂 "; }
   .ev.bday .what { color: var(--bday); }
+  .ev.anniv .what::before { content: "💍 "; }
+  .ev.anniv .what { color: var(--bday); }
   .ev.hol .what { color: var(--good); }
   .ev.soon .when b { color: var(--today); }
   .divider { font-size: 1.6vh; color: var(--faint); text-transform: uppercase; letter-spacing: .1em; margin-top: .6vh; border-top: 1px solid var(--line); padding-top: .9vh; }
@@ -108,7 +110,7 @@
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1vh .8vw; flex: 1; }
   .tile { background: var(--panel-2); border-radius: 1.2vh; padding: 1.4vh .9vw; display: flex; flex-direction: column; justify-content: space-between; }
   .tile .k { font-size: 1.7vh; color: var(--muted); }
-  .tile .v { font-size: 3.6vh; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .tile .v { font-size: 3.6vh; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tile .v small { font-size: 1.9vh; color: var(--faint); font-weight: 400; }
   .ok { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
 
@@ -116,6 +118,7 @@
   .tasklist li { font-size: 2.4vh; display: flex; gap: .8vw; align-items: baseline; }
   .tasklist li::before { content: ""; width: 1.4vh; height: 1.4vh; border: 2px solid var(--faint); border-radius: .4vh; flex: none; transform: translateY(.15vh); }
   .tasklist .cat { font-size: 1.6vh; color: var(--faint); margin-left: auto; }
+  .tasklist li.more::before { visibility: hidden; }
 
   #footer { position: absolute; left: 2.6vw; bottom: 1vh; font-size: 1.3vh; color: var(--faint); }
   #sample { color: var(--warn); }
@@ -162,7 +165,7 @@
 const LAT = 42.2611, LON = -71.4636;       // Ashland, MA
 const ROTATE_MS = 20000;
 
-function d(offsetDays, h, m) { const x = new Date(); x.setHours(h ?? 0, m ?? 0, 0, 0); x.setDate(x.getDate() + offsetDays); return x.toISOString(); }
+function d(offsetDays, h, m) { const x = new Date(); x.setHours(h ?? 0, m ?? 0, 0, 0); x.setDate(x.getDate() + offsetDays); if (h === undefined) { return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; } return x.toISOString(); }
 const SAMPLE = {
   sample: true,
   events: [
@@ -193,7 +196,8 @@ async function loadData() {
     if (!r.ok) throw new Error(r.status);
     DATA = await r.json(); DATA.sample = false;
   } catch (e) { DATA = SAMPLE; }
-  document.getElementById("sample").textContent = DATA.sample ? "SAMPLE DATA ·" : "";
+  const errs = Object.keys(DATA.errors || {}).filter(k => k !== "personal_ics");
+  document.getElementById("sample").textContent = DATA.sample ? "SAMPLE DATA ·" : (errs.length ? `${errs.length} source${errs.length > 1 ? "s" : ""} unavailable (${errs.join(", ")}) ·` : "");
   renderCalendars(); renderEvents(); renderRotor();
 }
 
@@ -233,7 +237,9 @@ function tick() {
 }
 function isoWeek(dt) { const t = new Date(Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate())); const n = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - n); const y = new Date(Date.UTC(t.getUTCFullYear(), 0, 1)); return Math.ceil(((t - y) / 864e5 + 1) / 7); }
 
-function eventsOn(day) { return (DATA.events || []).filter(e => sameDay(new Date(e.start), day)); }
+// Date-only strings ("2026-10-31") must be local days, not UTC midnight.
+function parseStart(s) { if (/^\d{4}-\d\d-\d\d$/.test(s)) { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); } return new Date(s); }
+function eventsOn(day) { return (DATA.events || []).filter(e => sameDay(parseStart(e.start), day)); }
 
 function renderMonth(el, year, month, big) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -247,7 +253,7 @@ function renderMonth(el, year, month, big) {
     const cls = ["d"];
     if (sameDay(dt, today)) cls.push("today"); else if (dt < today) cls.push("past");
     if (dt.getDay() === 0 || dt.getDay() === 6) cls.push("wk");
-    const dots = evs.slice(0, 3).map(e => `<span class="dot ${e.kind === "birthday" ? "bday" : ""}"></span>`).join("");
+    const dots = evs.slice(0, 3).map(e => `<span class="dot ${e.kind === "birthday" || e.kind === "anniversary" ? "bday" : ""}"></span>`).join("");
     html += `<div class="${cls.join(" ")}">${day}${dots ? `<span class="dots">${dots}</span>` : ""}</div>`;
   }
   const cells = first.getDay() + dim, rows = Math.ceil(cells / 7);
@@ -263,7 +269,7 @@ function renderCalendars() {
 function renderEvents() {
   const now = new Date(), start = new Date(now); start.setHours(0, 0, 0, 0);
   const horizon = new Date(start); horizon.setDate(horizon.getDate() + 60);
-  const evs = (DATA.events || []).map(e => ({ ...e, dt: new Date(e.start) }))
+  const evs = (DATA.events || []).map(e => ({ ...e, dt: parseStart(e.start) }))
     .filter(e => e.dt >= start && e.dt < horizon && (e.allDay || e.dt > now - 36e5)).sort((a, b) => a.dt - b.dt).slice(0, 11);
   const ul = document.getElementById("events"); ul.innerHTML = "";
   let shownDivider = false;
@@ -273,10 +279,10 @@ function renderEvents() {
     const rel = days === 0 ? "Today" : days === 1 ? "Tomorrow" : days < 7 ? DOW[e.dt.getDay()] : `${MONTHS[e.dt.getMonth()].slice(0,3)} ${e.dt.getDate()}`;
     const time = e.allDay ? "" : e.dt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
     const tag = days >= 2 && days < 7 ? `${MONTHS[e.dt.getMonth()].slice(0,3)} ${e.dt.getDate()}` : (days >= 7 ? `in ${days} days` : "");
-    const cls = ["ev", e.kind === "birthday" ? "bday" : "", e.kind === "holiday" ? "hol" : "", days <= 1 ? "soon" : ""].join(" ");
+    const cls = ["ev", e.kind === "birthday" ? "bday" : "", e.kind === "anniversary" ? "anniv" : "", e.kind === "holiday" ? "hol" : "", days <= 1 ? "soon" : ""].join(" ");
     ul.insertAdjacentHTML("beforeend", `<li class="${cls}"><span class="when"><b>${rel}</b>${time ? " " + time : ""}</span><span class="what">${escapeHtml(e.title)}</span><span class="tag">${tag}</span></li>`);
   }
-  const bdays = evs.filter(e => e.kind === "birthday").length;
+  const bdays = evs.filter(e => e.kind === "birthday" || e.kind === "anniversary").length;
   document.getElementById("evsub").textContent = `next 60 days${bdays ? ` · ${bdays} birthday${bdays > 1 ? "s" : ""}` : ""}`;
 }
 function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
@@ -289,7 +295,7 @@ function renderNowWeather() {
 }
 
 // ---- Rotating panel: weather → home → tasks → homelab ----
-let slideIdx = 0;
+let slideIdx = parseInt(new URLSearchParams(location.search).get("slide") || "0", 10) || 0;  // ?slide=N for previews
 function slides() {
   const out = [];
   if (WX && WX.daily) {
@@ -303,13 +309,14 @@ function slides() {
   const h = DATA.home || {};
   out.push(`<h3>Home <span class="sub">Home Assistant</span></h3><div class="tiles">
     ${tile("Inside", h.inside)}${tile("Who's home", h.people)}${tile("Power now", h.power)}
-    ${tile("Doors", h.doors, h.doors && /closed/i.test(h.doors) ? "ok" : "warn")}${tile("NAS", h.nas)}${tile("Outside", h.outside ?? (WX?.current ? Math.round(WX.current.temperature_2m) + "°" : "—"))}</div>`);
-  const t = (DATA.tasks || []).slice(0, 6);
-  out.push(`<h3>Open tasks <span class="sub">this cycle</span></h3><ul class="tasklist">${t.map(x => `<li>${escapeHtml(x.title)}<span class="cat">${escapeHtml(x.cat || "")}</span></li>`).join("") || "<li>Nothing open 🎉</li>"}</ul>`);
+    ${tile("Doors", h.doors, h.doorsOk ?? (h.doors && /closed|locked/i.test(h.doors)) ? "ok" : "warn")}${tile("NAS", h.nas)}${tile("Outside", h.outside ?? (WX?.current ? Math.round(WX.current.temperature_2m) + "°" : "—"))}</div>`);
+  const all = DATA.tasks || [], t = all.slice(0, 5), more = all.length - t.length;
+  out.push(`<h3>Open tasks <span class="sub">${all.length} this cycle</span></h3><ul class="tasklist">${t.map(x => `<li>${escapeHtml(x.title)}<span class="cat">${escapeHtml(x.cat || "")}</span></li>`).join("") || "<li>Nothing open 🎉</li>"}${more > 0 ? `<li class="more" style="color:var(--faint)">+ ${more} more</li>` : ""}</ul>`);
   const l = DATA.homelab || {};
+  const okc = v => v === undefined ? "" : (v ? "ok" : "bad");
   out.push(`<h3>Homelab <span class="sub">83rr-poweredge</span></h3><div class="tiles">
-    ${tile("Containers", l.up, "ok")}${tile("Monitors", l.monitors, "ok")}${tile("Last backup", l.backup, /OK/.test(l.backup || "") ? "ok" : "bad")}
-    ${tile("Storage", l.disk)}${tile("Alerts", String(l.alerts ?? "—"), l.alerts ? "bad" : "ok")}${tile("NAS", h.nas)}</div>`);
+    ${tile("Containers", l.containers ?? l.up, okc(l.containersOk))}${tile("Monitors up", l.monitors, okc(l.monitorsOk))}${tile("Last backup", l.backup, okc(l.backupOk ?? (/OK/.test(l.backup || "") || undefined)))}
+    ${tile("Server storage", l.storage ?? l.disk)}${tile("NAS", h.nas, h.nasPct === undefined ? "" : (h.nasPct > 85 ? "bad" : "ok"))}${tile("Open tasks", String((DATA.tasks || []).length))}</div>`);
   return out;
 }
 function tile(k, v, cls) { return `<div class="tile"><div class="k">${k}</div><div class="v ${cls || ""}">${v ?? "—"}</div></div>`; }
