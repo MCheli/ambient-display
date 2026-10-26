@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -41,12 +42,25 @@ def server_up() -> bool:
         return False
 
 
+def clear_cache() -> None:
+    """Never let the kiosk show a stale copy of the page: drop its HTTP and code caches before each launch."""
+    for sub in ("Default/Cache", "Default/Code Cache", "Default/GPUCache", "Default/Service Worker"):
+        shutil.rmtree(PROFILE / sub, ignore_errors=True)
+
+
+def kill_strays() -> None:
+    """Chrome helpers sometimes outlive the main process; anything still using the kiosk profile goes."""
+    subprocess.run(["/usr/bin/pkill", "-f", f"--user-data-dir={PROFILE}"], capture_output=True)
+
+
 def show() -> subprocess.Popen:
     PROFILE.mkdir(parents=True, exist_ok=True)
+    kill_strays()
+    clear_cache()
     args = [CHROME, f"--user-data-dir={PROFILE}", "--kiosk", f"--app={URL}", "--no-first-run",
             "--no-default-browser-check", "--noerrdialogs", "--disable-session-crashed-bubble",
             "--disable-features=Translate,MediaRouter", "--autoplay-policy=no-user-gesture-required",
-            "--hide-crash-restore-bubble"]
+            "--hide-crash-restore-bubble", "--disk-cache-size=1"]
     print(time.strftime("%F %T"), "idle", f"{idle_seconds():.0f}s", "-> showing display", flush=True)
     p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     # Hold a "prevent display sleep" assertion for as long as the kiosk window lives. macOS will not
@@ -67,6 +81,7 @@ def hide(p: subprocess.Popen) -> None:
             os.killpg(p.pid, signal.SIGKILL)
         except Exception:
             pass
+    kill_strays()
 
 
 def main() -> None:

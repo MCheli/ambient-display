@@ -117,6 +117,15 @@ def load_config() -> dict:
     return json.loads(CONFIG.read_text())
 
 
+STARTED = str(int(time.time()))
+
+
+def build_id() -> str:
+    """Changes whenever the server restarts or any file under web/ changes; the page reloads itself on change."""
+    newest = max((p.stat().st_mtime for p in WEB.rglob("*") if p.is_file()), default=0)
+    return f"{STARTED}-{int(newest)}"
+
+
 # ---------------------------------------------------------------- sources ----
 def ics_events(text: str, start: dt.date, end: dt.date, kind: str | None = None) -> list[dict]:
     import icalendar
@@ -409,7 +418,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_response(200); self.end_headers(); self.wfile.write(b"ok"); return
         if path == "/api/config":
             try:
-                return self._json(load_config())
+                return self._json({**load_config(), "_build": build_id()})
             except Exception as e:
                 return self._json({"error": f"config: {e}"}, 500)
         m = re.fullmatch(r"/api/slide/([\w-]+)", path)
@@ -429,7 +438,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def end_headers(self):
         if not self.path.startswith("/api/"):
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Cache-Control", "no-store")   # the kiosk must never run a stale page
         super().end_headers()
 
     def log_message(self, *a):

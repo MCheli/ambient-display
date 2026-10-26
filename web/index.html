@@ -55,11 +55,19 @@ const stage = document.getElementById("stage");
 const pin = new URLSearchParams(location.search).get("slide");
 let config = null, idx = -1, current = null, timer = null;
 
+let build = null;
 async function loadConfig() {
-  try { const c = await (await fetch("/api/config", { cache: "no-store" })).json(); if (!c.error) config = c; }
-  catch (e) { /* keep the previous config */ }
+  try {
+    const c = await (await fetch("/api/config", { cache: "no-store" })).json();
+    if (!c.error) {
+      // A new version of the page or server shipped: reload so the screen never runs stale code.
+      if (build && c._build && c._build !== build) { location.reload(); return config; }
+      build = build || c._build; config = c;
+    }
+  } catch (e) { /* keep the previous config */ }
   return config;
 }
+setInterval(loadConfig, 60e3);
 const enabled = () => (config?.slides || []).filter(s => pin ? s.id === pin : s.enabled !== false);
 
 async function build(slide) {
@@ -70,7 +78,7 @@ async function build(slide) {
   let mod, payload;
   try {
     [mod, payload] = await Promise.all([
-      import(`./slides/${slide.type}.js?v=${config._v || 1}`),
+      import(`./slides/${slide.type}.js?v=${config._build || 1}`),
       fetch(`/api/slide/${encodeURIComponent(slide.id)}`, { cache: "no-store" }).then(r => r.json()),
     ]);
     if (payload.error) throw new Error(payload.error);
