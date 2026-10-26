@@ -1,6 +1,6 @@
 # ambient-display
 
-Full-screen "home display" for the Mac mini (Marks-Mac-Mini), shown full-screen whenever the Mac has been idle for 5 minutes, like a screen saver. Replaces the old DAKboard.
+Full-screen "home display" for the Mac mini (Marks-Mac-Mini), shown full-screen whenever the Mac has been idle for 2 minutes, like a screen saver. Replaces the old DAKboard.
 
 Why not a real screen saver: the WebViewScreenSaver Homebrew cask was disabled on 2026-10-12 because it fails Gatekeeper, and bypassing Gatekeeper is off the table. `idle_kiosk.py` watches the HID idle time and opens the page in a separate-profile Chrome window in kiosk mode, then closes it on the first keyboard or mouse input.
 
@@ -17,7 +17,7 @@ Why not a real screen saver: the WebViewScreenSaver Homebrew cask was disabled o
 ## How it works
 
 ```
-idle_kiosk.py (Chrome kiosk after 5 idle min) ──> http://127.0.0.1:8765/  ──> web/index.html
+idle_kiosk.py (Chrome kiosk after 2 idle min) ──> http://127.0.0.1:8765/  ──> web/index.html
                                    └── /api/dashboard.json  <── server.py (refresh every 5 min)
 ```
 
