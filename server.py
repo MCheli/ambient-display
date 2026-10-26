@@ -46,7 +46,8 @@ HOLIDAYS_ICS = "https://calendar.google.com/calendar/ical/en.usa%23holiday%40gro
 SECRETS = {
     "ha": "op://Agents/HA agent token/credential",
     "tasks": "op://Agents/Tasks API key/credential",
-    "ics_personal": "op://Agents/Google Calendar iCal (personal)/credential",
+    # Item "Google Calendar iCal (personal)", referenced by ID because op:// paths can't contain "(".
+    "ics_personal": "op://Agents/g2hiv5u6aarvysgjtawefw254m/credential",
 }
 INDOOR_TEMPS = [  # averaged for "Inside"
     "sensor.bedroom_motion_sensor_temperature",
@@ -166,6 +167,21 @@ def src_events() -> list[dict]:
                     events.append({"start": day.isoformat(), "title": title, "allDay": True, "kind": it["kind"]})
     except Exception as e:
         errors["annual"] = type(e).__name__
+
+    # Calendar entries like "Dad's Birthday" / "Mom's Brithday" become birthday items named "Dad" / "Mom",
+    # so they merge with data/annual.json. Google's self-birthday "Happy birthday!" is dropped.
+    bday = re.compile(r"^\s*(.+?)['’]?s?\s+(birthday|brithday|bday|b-day)\s*!?\s*$", re.I)
+    cleaned = []
+    for e in events:
+        if not e.get("kind"):
+            if re.fullmatch(r"\s*happy birthday!?\s*", e["title"], re.I):
+                continue
+            m = bday.match(e["title"])
+            if m:
+                name = re.sub(r"['’]s$", "", m.group(1).strip()).rstrip(" -–—:").strip()
+                e = {**e, "title": name, "kind": "birthday"}
+        cleaned.append(e)
+    events = cleaned
 
     # Drop duplicates (same day + same title, case-insensitive)
     seen, uniq = set(), []
