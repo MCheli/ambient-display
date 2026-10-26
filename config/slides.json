@@ -1,0 +1,78 @@
+{
+  "_about": "The home display's slideshow. Slides play in this order; set enabled false to skip one. 'type' picks web/slides/<type>.js, 'source' picks a data source in server.py (SOURCES), 'options' go to both. Edits are picked up within a minute, no restart needed.",
+  "defaultSeconds": 30,
+  "transitionMs": 1200,
+  "slides": [
+    {
+      "id": "calendar",
+      "type": "calendar",
+      "title": "Calendar",
+      "source": "calendar",
+      "seconds": 45,
+      "enabled": true
+    },
+    {
+      "id": "temperature",
+      "type": "ha-history",
+      "title": "Temperature",
+      "subtitle": "Inside and out",
+      "source": "ha_history",
+      "seconds": 30,
+      "enabled": true,
+      "options": {
+        "hours": 24,
+        "unit": "°F",
+        "nightShading": true,
+        "series": [
+          {
+            "entity": "sensor.83rr_weather_temperature",
+            "label": "Outside"
+          },
+          {
+            "entity": "sensor.breezeway_motion_temperature",
+            "label": "Breezeway"
+          },
+          {
+            "entity": "sensor.top_of_stairs_sensor_temperature",
+            "label": "Top of stairs"
+          },
+          {
+            "entity": "sensor.bedroom_motion_sensor_temperature",
+            "label": "Bedroom"
+          },
+          {
+            "entity": "sensor.master_bathroom_motion_temperature",
+            "label": "Master bath"
+          },
+          {
+            "entity": "climate.dining_dining_head",
+            "attribute": "current_temperature",
+            "label": "Dining"
+          },
+          {
+            "entity": "climate.office_office_head",
+            "attribute": "current_temperature",
+            "label": "Office"
+          }
+        ],
+        "chartLabel": "Last 24 hours"
+      }
+    },
+    {
+      "id": "tasks",
+      "type": "tasks",
+      "title": "To do",
+      "source": "tasks",
+      "seconds": 30,
+      "enabled": true
+    },
+    {
+      "id": "status",
+      "type": "status",
+      "title": "Home & homelab",
+      "source": "status",
+      "seconds": 20,
+      "enabled": false
+    }
+  ]
+}

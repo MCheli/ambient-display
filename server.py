@@ -1,18 +1,19 @@
-"""Local data server for the home display (screen saver page).
+"""Local data server for the home display slideshow.
 
-Serves web/ on http://127.0.0.1:8765/ and /api/dashboard.json, an aggregate of:
-  - events:  US holidays (public Google iCal), personal calendar (private iCal from
-             1Password if present, else data/events-snapshot.json), and yearly
-             birthdays/anniversaries from data/annual.json
-  - home:    Home Assistant (location, indoor temperature, door locks, power, NAS)
-  - tasks:   open tasks from tasks.markcheli.com (personal + professional)
-  - homelab: Uptime Kuma status page, plus a cheap SSH probe of the server
-             (running containers, last backup result) every 30 minutes
+Serves web/ on http://127.0.0.1:8765/ plus:
+  GET /api/config          the slideshow definition (config/slides.json)
+  GET /api/slide/<id>      data for one slide, from the source the slide names
+  GET /healthz
 
-Secrets come from the 1Password vault "Agents" through `op read`, using the
-read-only service account token in the login Keychain (OP_SERVICE_ACCOUNT_TOKEN).
-They are kept in memory only and never logged. Every source fails soft: a broken
-source shows "—" on the page and an entry in "errors", nothing else breaks.
+Data sources live in SOURCES below. Each is a function (options) -> dict that may be
+slow; results are cached per (source, options) for the source's TTL, and a background
+thread keeps every enabled slide warm so switching slides is instant. To add a source:
+write a function, register it in SOURCES with a TTL, and point a slide at it.
+
+Secrets come from the 1Password vault "Agents" through `op read`, using the read-only
+service account token in the login Keychain (OP_SERVICE_ACCOUNT_TOKEN). They are kept in
+memory only and never logged. Every source fails soft: an error goes back to the page,
+which shows it on that slide only.
 """
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 DATA = ROOT / "data"
+CONFIG = ROOT / "config" / "slides.json"
 HOST, PORT = "127.0.0.1", int(os.environ.get("AMBIENT_PORT", "8765"))
 TZ = ZoneInfo("America/New_York")
 OP = "/opt/homebrew/bin/op"
@@ -49,7 +51,7 @@ SECRETS = {
     # Item "Google Calendar iCal (personal)", referenced by ID because op:// paths can't contain "(".
     "ics_personal": "op://Agents/g2hiv5u6aarvysgjtawefw254m/credential",
 }
-INDOOR_TEMPS = [  # averaged for "Inside"
+INDOOR_TEMPS = [  # averaged for "Inside" on the status slide
     "sensor.bedroom_motion_sensor_temperature",
     "sensor.top_of_stairs_sensor_temperature",
     "sensor.hue_motion_sensor_5_temperature",
@@ -58,10 +60,9 @@ INDOOR_TEMPS = [  # averaged for "Inside"
 LOCKS = {"lock.front": "Front", "lock.back": "Back", "lock.basement": "Basement"}
 
 log = logging.getLogger("ambient")
-_lock = threading.Lock()
-_state: dict = {"generated": None, "events": [], "home": {}, "tasks": [], "homelab": {}, "errors": {}}
 _secrets: dict[str, str | None] = {}
-_ssh_cache: dict = {"at": 0.0, "data": {}}
+_cache: dict[str, tuple[float, dict]] = {}
+_cache_lock = threading.Lock()
 
 
 # ---------------------------------------------------------------- helpers ----
@@ -75,7 +76,7 @@ def _op_token() -> str | None:
 
 
 def secret(name: str) -> str | None:
-    """Read a secret once per process (re-tried if it failed)."""
+    """Read a secret once per process (re-tried while it keeps failing)."""
     if _secrets.get(name):
         return _secrets[name]
     tok = _op_token()
@@ -91,14 +92,29 @@ def secret(name: str) -> str | None:
     return val
 
 
-def get(url: str, headers: dict | None = None, timeout: float = 12.0) -> bytes:
+def get(url: str, headers: dict | None = None, timeout: float = 15.0) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "ambient-display/1.0", **(headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
 
+def ha_get(path: str) -> object:
+    tok = secret("ha")
+    if not tok:
+        raise RuntimeError("no Home Assistant token")
+    return json.loads(get(f"{HA_URL}{path}", {"Authorization": f"Bearer {tok}"}, timeout=30))
+
+
+def now() -> dt.datetime:
+    return dt.datetime.now(TZ)
+
+
 def today() -> dt.date:
-    return dt.datetime.now(TZ).date()
+    return now().date()
+
+
+def load_config() -> dict:
+    return json.loads(CONFIG.read_text())
 
 
 # ---------------------------------------------------------------- sources ----
@@ -120,40 +136,36 @@ def ics_events(text: str, start: dt.date, end: dt.date, kind: str | None = None)
     return out
 
 
-def src_events() -> list[dict]:
+def src_calendar(opts: dict) -> dict:
     t0 = today()
-    start, end = t0 - dt.timedelta(days=1), t0 + dt.timedelta(days=400)
+    start, end = t0 - dt.timedelta(days=1), t0 + dt.timedelta(days=int(opts.get("days", 400)))
     events: list[dict] = []
-    errors = {}
+    notes: dict = {}
 
-    # Holidays: keep public holidays and well-known observances, drop the long tail
-    try:
+    try:  # holidays: keep the well-known ones
         hol = ics_events(get(HOLIDAYS_ICS).decode("utf-8", "replace"), start, end, "holiday")
         noisy = re.compile(r"(first day of|daylight saving|tax day|flag day|groundhog|earth day|arbor|"
                            r"election day|patriot|pearl harbor|tax|national|women's|black history)", re.I)
         events += [e for e in hol if not noisy.search(e["title"])]
     except Exception as e:
-        errors["holidays"] = type(e).__name__
+        notes["holidays"] = type(e).__name__
 
-    # Personal calendar: live iCal if configured, else the exported snapshot
     url = secret("ics_personal")
     if url:
         try:
             events += ics_events(get(url).decode("utf-8", "replace"), start, end)
         except Exception as e:
-            errors["personal_ics"] = type(e).__name__
+            notes["personal"] = type(e).__name__
     else:
         try:
             snap = json.loads((DATA / "events-snapshot.json").read_text())
             events += [e for e in snap.get("events", []) if dt.date.fromisoformat(e["start"][:10]) >= start]
-            errors["personal_ics"] = "not configured (using snapshot " + snap.get("exported", "?") + ")"
+            notes["personal"] = "snapshot " + snap.get("exported", "?")
         except Exception as e:
-            errors["personal_ics"] = type(e).__name__
+            notes["personal"] = type(e).__name__
 
-    # Yearly birthdays and anniversaries
-    try:
-        items = json.loads((DATA / "annual.json").read_text())["items"]
-        for it in items:
+    try:  # yearly birthdays and anniversaries
+        for it in json.loads((DATA / "annual.json").read_text())["items"]:
             m, d = map(int, it["md"].split("-"))
             for y in (t0.year, t0.year + 1):
                 try:
@@ -162,14 +174,13 @@ def src_events() -> list[dict]:
                     day = dt.date(y, 2, 28)
                 if start <= day <= end:
                     title = it["title"]
-                    if it.get("year") and it["kind"] == "anniversary":
-                        title += f" · {y - it['year']} yr" if y - it["year"] > 0 else ""
+                    if it.get("year") and it["kind"] == "anniversary" and y - it["year"] > 0:
+                        title += f" · {y - it['year']} yr"
                     events.append({"start": day.isoformat(), "title": title, "allDay": True, "kind": it["kind"]})
     except Exception as e:
-        errors["annual"] = type(e).__name__
+        notes["annual"] = type(e).__name__
 
-    # Calendar entries like "Dad's Birthday" / "Mom's Brithday" become birthday items named "Dad" / "Mom",
-    # so they merge with data/annual.json. Google's self-birthday "Happy birthday!" is dropped.
+    # "Dad's Birthday" -> birthday "Dad" so it merges with annual.json; drop Google's self "Happy birthday!"
     bday = re.compile(r"^\s*(.+?)['’]?s?\s+(birthday|brithday|bday|b-day)\s*!?\s*$", re.I)
     cleaned = []
     for e in events:
@@ -181,24 +192,44 @@ def src_events() -> list[dict]:
                 name = re.sub(r"['’]s$", "", m.group(1).strip()).rstrip(" -–—:").strip()
                 e = {**e, "title": name, "kind": "birthday"}
         cleaned.append(e)
-    events = cleaned
 
-    # Drop duplicates (same day + same title, case-insensitive)
     seen, uniq = set(), []
-    for e in sorted(events, key=lambda x: x["start"]):
+    for e in sorted(cleaned, key=lambda x: x["start"]):
         key = (e["start"][:10], e["title"].lower())
         if key not in seen:
             seen.add(key)
             uniq.append(e)
-    _state["errors"].update(errors)
-    return uniq
+    return {"events": uniq, "notes": notes}
 
 
-def src_home() -> dict:
-    tok = secret("ha")
-    if not tok:
-        raise RuntimeError("no HA token")
-    states = {s["entity_id"]: s for s in json.loads(get(f"{HA_URL}/api/states", {"Authorization": f"Bearer {tok}"}))}
+def src_tasks(opts: dict) -> dict:
+    key = secret("tasks")
+    if not key:
+        raise RuntimeError("no tasks API key")
+    out: dict = {"personal": [], "professional": []}
+    nowu = dt.datetime.now(dt.timezone.utc)
+    for cat in ("personal", "professional"):
+        d = json.loads(get(f"{TASKS_URL}/api/cycles/current?" + urllib.parse.urlencode({"category": cat}),
+                           {"X-API-Key": key, "Accept": "application/json"}))
+        cyc = d.get("cycle") or {}
+        tasks = d.get("tasks", {})
+        for t in sorted(tasks.get("open", []) or [], key=lambda x: x.get("position", 0)):
+            days = 0
+            try:
+                days = max(0, (nowu - dt.datetime.fromisoformat(t["created_at"].replace("Z", "+00:00"))).days)
+            except Exception:
+                pass
+            out[cat].append({"title": t.get("title") or "(untitled)", "daysOpen": days,
+                             "pushed": int(t.get("push_forward_count") or 0)})
+        out[cat + "Done"] = len(tasks.get("completed", []) or [])
+        out[cat + "Since"] = cyc.get("started_at")
+    return out
+
+
+def src_status(opts: dict) -> dict:
+    """Home Assistant snapshot plus homelab health (the old rotating tiles)."""
+    out: dict = {"home": {}, "homelab": {}}
+    states = {s["entity_id"]: s for s in ha_get("/api/states")}
 
     def num(eid):
         try:
@@ -208,103 +239,155 @@ def src_home() -> dict:
 
     temps = [v for v in (num(e) for e in INDOOR_TEMPS) if v is not None]
     person = states.get("person.mark_cheli", {}).get("state")
-    who = {"home": "Mark home", "not_home": "Mark away"}.get(person, f"Mark · {person}" if person else None)
     lock_states = {name: states.get(eid, {}).get("state") for eid, name in LOCKS.items()}
     unlocked = [n for n, s in lock_states.items() if s == "unlocked"]
-    if all(s == "locked" for s in lock_states.values()):
-        doors = "All locked"
-    elif unlocked:
-        doors = ", ".join(unlocked) + " unlocked"
-    else:
-        doors = "Unknown"
-    watts = num("sensor.total_mains_watts")
-    nas = num("sensor.marksnas_volume_2_volume_used")
-    return {
+    doors = "All locked" if all(s == "locked" for s in lock_states.values()) else (
+        ", ".join(unlocked) + " unlocked" if unlocked else "Unknown")
+    watts, nas = num("sensor.total_mains_watts"), num("sensor.marksnas_volume_2_volume_used")
+    out["home"] = {
         "inside": f"{round(statistics.mean(temps))}°" if temps else None,
-        "people": who,
+        "people": {"home": "Mark home", "not_home": "Mark away"}.get(person, f"Mark · {person}" if person else None),
         "power": (f"{watts / 1000:.1f} kW" if watts >= 1000 else f"{round(watts)} W") if watts is not None else None,
-        "doors": doors,
-        "doorsOk": doors == "All locked",
-        "nas": f"{round(nas)}% used" if nas is not None else None,
-        "nasPct": nas,
+        "doors": doors, "doorsOk": doors == "All locked",
+        "nas": f"{round(nas)}% used" if nas is not None else None, "nasPct": nas,
     }
 
-
-def src_tasks() -> list[dict]:
-    key = secret("tasks")
-    if not key:
-        raise RuntimeError("no tasks key")
-    out = []
-    for cat, label in (("personal", "Personal"), ("professional", "Work")):
-        d = json.loads(get(f"{TASKS_URL}/api/cycles/current?" + urllib.parse.urlencode({"category": cat}),
-                           {"X-API-Key": key, "Accept": "application/json"}))
-        for t in sorted(d.get("tasks", {}).get("open", []) or [], key=lambda x: x.get("position", 0)):
-            out.append({"title": t.get("title") or "(untitled)", "cat": label,
-                        "pushed": int(t.get("push_forward_count") or 0)})
-    return out
-
-
-def src_homelab() -> dict:
-    out: dict = {}
+    lab: dict = {}
     try:
-        k = json.loads(get(KUMA_URL))
-        hb = k.get("heartbeatList", {})
+        hb = json.loads(get(KUMA_URL)).get("heartbeatList", {})
         up = sum(1 for v in hb.values() if v and v[-1].get("status") == 1)
-        out["monitors"] = f"{up}/{len(hb)}"
-        out["monitorsOk"] = up == len(hb) and len(hb) > 0
+        lab.update(monitors=f"{up}/{len(hb)}", monitorsOk=up == len(hb) and len(hb) > 0)
     except Exception as e:
-        _state["errors"]["kuma"] = type(e).__name__
-
-    if time.time() - _ssh_cache["at"] > 1800:
-        try:
-            cmd = ("echo C=$(docker ps -q | wc -l)/$(docker ps -aq | wc -l); "
-                   "L=$(grep -E 'Backup completed (successfully|WITH)' ~/83rr-poweredge/logs/backup.log | tail -1); echo \"B=$L\"; "
-                   "echo D=$(df --output=pcent /storage 2>/dev/null | tail -1 | tr -d ' %')")
-            r = subprocess.run(["/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ControlMaster=no",
-                                "-o", "ControlPath=none", "-o", "VisualHostKey=no", "83rr-poweredge", cmd],
-                               capture_output=True, text=True, timeout=25)
-            kv = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
-            data = {}
-            if kv.get("C"):
-                data["containers"] = kv["C"]
-                run, tot = (kv["C"].split("/") + ["0"])[:2]
-                data["containersOk"] = run == tot
-            b = kv.get("B", "")
-            m = re.match(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]", b)
-            if m:
-                ok = "successfully" in b
-                # the server logs in UTC
-                when = dt.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc).astimezone(TZ)
-                age = (today() - when.date()).days
-                hhmm = when.strftime("%-I:%M %p")
-                label = hhmm if age == 0 else (f"yest {hhmm}" if age == 1 else f"{age}d ago")
-                data["backup"] = label if ok else "FAILED " + label   # color shows OK
-                data["backupOk"] = ok and (dt.datetime.now(TZ) - when) < dt.timedelta(hours=26)
-            if kv.get("D", "").isdigit():
-                data["storage"] = kv["D"] + "%"
-            _ssh_cache.update(at=time.time(), data=data)
-        except Exception as e:
-            _state["errors"]["ssh"] = type(e).__name__
-    out.update(_ssh_cache["data"])
+        lab["kumaError"] = type(e).__name__
+    # Containers, last backup and /storage come from probe-homelab.sh (LaunchAgent com.markcheli.ambient-probe,
+    # every 15 min). The server can't ssh itself: macOS Local Network privacy blocks LAN traffic from processes
+    # this launchd-run Python spawns.
+    try:
+        probe = Path.home() / "Library/Caches/ambient-display/homelab.txt"
+        kv = dict(line.split("=", 1) for line in probe.read_text().splitlines() if "=" in line)
+        if kv.get("ERR"):
+            lab["sshError"] = kv["ERR"]
+        if kv.get("AT") and time.time() - float(kv["AT"]) > 7200:
+            lab["probeStale"] = True
+        data = {}
+        if kv.get("C"):
+            run, tot = (kv["C"].split("/") + ["0"])[:2]
+            data.update(containers=kv["C"], containersOk=run == tot)
+        m = re.match(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]", kv.get("B", ""))
+        if m:
+            ok = "successfully" in kv["B"]
+            when = dt.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc).astimezone(TZ)
+            age = (today() - when.date()).days
+            hhmm = when.strftime("%-I:%M %p")
+            label = hhmm if age == 0 else (f"yest {hhmm}" if age == 1 else f"{age}d ago")
+            data.update(backup=label if ok else "FAILED " + label,
+                        backupOk=ok and (now() - when) < dt.timedelta(hours=26))
+        if kv.get("D", "").isdigit():
+            data["storage"] = kv["D"] + "%"
+        lab.update(data)
+    except FileNotFoundError:
+        lab["sshError"] = "probe has not run yet"
+    except Exception as e:
+        lab["sshError"] = type(e).__name__
+    out["homelab"] = lab
     return out
 
 
-def refresh_once() -> None:
-    with _lock:
-        _state["errors"] = {}
-        for key, fn in (("events", src_events), ("home", src_home), ("tasks", src_tasks), ("homelab", src_homelab)):
+def src_ha_history(opts: dict) -> dict:
+    """Numeric history for a list of entities (optionally an attribute), bucketed, plus night spans."""
+    hours = float(opts.get("hours", 24))
+    bucket_s = int(opts.get("bucketMinutes", 10)) * 60
+    series_cfg = opts.get("series", [])
+    end = now()
+    start = end - dt.timedelta(hours=hours)
+    ids = [s["entity"] for s in series_cfg]
+    if opts.get("nightShading"):
+        ids.append("sun.sun")
+    q = urllib.parse.urlencode({"filter_entity_id": ",".join(ids), "end_time": end.isoformat()})
+    raw = ha_get(f"/api/history/period/{urllib.parse.quote(start.isoformat())}?{q}")
+    by_id = {lst[0]["entity_id"]: lst for lst in raw if lst}
+
+    t0, n = start.timestamp(), int(hours * 3600 // bucket_s) + 1
+    series = []
+    for s in series_cfg:
+        pts: list[tuple[float, float]] = []
+        for st in by_id.get(s["entity"], []):
+            v = st.get("attributes", {}).get(s["attribute"]) if s.get("attribute") else st.get("state")
             try:
-                _state[key] = fn()
-            except Exception as e:
-                _state["errors"][key] = type(e).__name__
-                log.warning("source %s failed: %s", key, type(e).__name__)
-        _state["generated"] = dt.datetime.now(TZ).isoformat(timespec="seconds")
+                v = float(v)
+            except (TypeError, ValueError):
+                continue
+            ts = dt.datetime.fromisoformat(st["last_changed"]).timestamp()
+            pts.append((max(ts, t0), v))
+        # step-hold into fixed buckets (HA records changes, not samples)
+        vals: list[float | None] = []
+        j, cur = 0, None
+        for k in range(n):
+            bt = t0 + k * bucket_s
+            while j < len(pts) and pts[j][0] <= bt:
+                cur = pts[j][1]
+                j += 1
+            vals.append(round(cur, 1) if cur is not None else None)
+        nums = [v for v in vals if v is not None]
+        series.append({"label": s.get("label") or s["entity"], "entity": s["entity"], "values": vals,
+                       "now": nums[-1] if nums else None,
+                       "min": min(nums) if nums else None, "max": max(nums) if nums else None})
+
+    nights = []
+    if opts.get("nightShading"):
+        cur_start = None
+        for st in by_id.get("sun.sun", []):
+            ts = max(dt.datetime.fromisoformat(st["last_changed"]).timestamp(), t0)
+            if st["state"] == "below_horizon" and cur_start is None:
+                cur_start = ts
+            elif st["state"] == "above_horizon" and cur_start is not None:
+                nights.append([cur_start, ts]); cur_start = None
+        if cur_start is not None:
+            nights.append([cur_start, end.timestamp()])
+    return {"start": t0, "bucketSeconds": bucket_s, "end": end.timestamp(), "series": series,
+            "nights": nights, "unit": opts.get("unit", "")}
 
 
-def refresher() -> None:
+# name -> (function, cache TTL seconds)
+SOURCES = {
+    "calendar": (src_calendar, 300),
+    "tasks": (src_tasks, 120),
+    "status": (src_status, 120),
+    "ha_history": (src_ha_history, 300),
+}
+
+
+def slide_data(slide: dict, force: bool = False) -> dict:
+    name = slide.get("source")
+    if not name:
+        return {}
+    if name not in SOURCES:
+        raise KeyError(f"unknown source {name!r}")
+    fn, ttl = SOURCES[name]
+    key = name + json.dumps(slide.get("options", {}), sort_keys=True)
+    with _cache_lock:
+        hit = _cache.get(key)
+    if hit and not force and time.time() - hit[0] < ttl:
+        return hit[1]
+    data = fn(slide.get("options", {}))
+    with _cache_lock:
+        _cache[key] = (time.time(), data)
+    return data
+
+
+def warmer() -> None:
+    """Keep every enabled slide's data fresh so slide changes never wait on a network call."""
     while True:
-        refresh_once()
-        time.sleep(300)
+        try:
+            for s in load_config().get("slides", []):
+                if s.get("enabled", True):
+                    try:
+                        slide_data(s)
+                    except Exception as e:
+                        log.warning("warm %s failed: %s", s.get("id"), type(e).__name__)
+        except Exception as e:
+            log.warning("config unreadable: %s", e)
+        time.sleep(60)
 
 
 # ----------------------------------------------------------------- server ----
@@ -312,19 +395,42 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(WEB), **kw)
 
+    def _json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
-        if self.path.split("?")[0] == "/api/dashboard.json":
-            with _lock:
-                body = json.dumps(_state).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        if self.path.split("?")[0] == "/healthz":
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/healthz":
             self.send_response(200); self.end_headers(); self.wfile.write(b"ok"); return
+        if path == "/api/config":
+            try:
+                return self._json(load_config())
+            except Exception as e:
+                return self._json({"error": f"config: {e}"}, 500)
+        m = re.fullmatch(r"/api/slide/([\w-]+)", path)
+        if m:
+            try:
+                slide = next(s for s in load_config()["slides"] if s["id"] == m.group(1))
+            except StopIteration:
+                return self._json({"error": "no such slide"}, 404)
+            try:
+                return self._json({"generated": now().isoformat(timespec="seconds"), "data": slide_data(slide)})
+            except Exception as e:
+                log.warning("slide %s failed: %s", slide["id"], type(e).__name__)
+                return self._json({"error": f"{type(e).__name__}"}, 502)
+        if path.endswith((".js", ".html", ".json", ".css")):
+            self.extensions_map.update({".js": "text/javascript"})
         return super().do_GET()
+
+    def end_headers(self):
+        if not self.path.startswith("/api/"):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
 
     def log_message(self, *a):
         pass
@@ -337,7 +443,7 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    threading.Thread(target=refresher, daemon=True).start()
+    threading.Thread(target=warmer, daemon=True).start()
     log.info("serving %s on http://%s:%d/", WEB, HOST, PORT)
     Server((HOST, PORT), Handler).serve_forever()
 

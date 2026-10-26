@@ -4,36 +4,53 @@ Full-screen "home display" for the Mac mini (Marks-Mac-Mini), shown full-screen 
 
 Why not a real screen saver: the WebViewScreenSaver Homebrew cask was disabled on 2026-10-12 because it fails Gatekeeper, and bypassing Gatekeeper is off the table. `idle_kiosk.py` watches the HID idle time and opens the page in a separate-profile Chrome window in kiosk mode, then closes it on the first keyboard or mouse input.
 
-![Home display](docs/mockup-2026-10-25.png)
+![Calendar](docs/slide-calendar.png)
+![Temperature](docs/slide-temperature.png)
+![To do](docs/slide-tasks.png)
 
 ## What it shows
 
-- **Date and time:** large date, month progress bar, week and day of year, live clock, current weather.
-- **Calendars:** this month plus the next two, with dots for events (blue) and birthdays or anniversaries (pink).
-- **Coming up:** the next 60 days of events, holidays, birthdays and anniversaries.
-- **Rotating panel, every 20 s:** 6-day weather, Home (indoor temperature, who's home, power, door locks, NAS, outside), open tasks, homelab (containers, Uptime Kuma monitors, last backup, server storage, NAS).
-- **Always-on care:** the layout drifts a few pixels every 3 minutes against burn-in; data refreshes every 5 minutes; the page reloads nightly at 03:30.
+A slideshow. Slides, their order and timing live in `config/slides.json`; edits are picked up within a minute, no restart.
+
+| Slide (`id`) | Type | Source | What's on it |
+|---|---|---|---|
+| `calendar` | `calendar` | `calendar` | Big date and clock, month progress, this month plus the next two, coming-up list (events, holidays, birthdays, anniversaries), 6-day weather |
+| `temperature` | `ha-history` | `ha_history` | 24 h line chart of 4 room sensors, the outdoor station and two mini-splits (same set as HA's Monitoring → Temperature view), night shaded; "now" column with each sensor's 24 h low and high |
+| `tasks` | `tasks` | `tasks` | Open tasks, Personal and Professional side by side, with days open and push-forward count |
+| `status` | `status` | `status` | Home Assistant tiles and homelab health. **Disabled**; set `"enabled": true` to add it |
+
+Always-on care: the stage drifts a few pixels every 3 minutes against burn-in, slides cross-fade, and the page reloads nightly at 03:30.
 
 ## How it works
 
 ```
-idle_kiosk.py (Chrome kiosk after 2 idle min) ──> http://127.0.0.1:8765/  ──> web/index.html
-                                   └── /api/dashboard.json  <── server.py (refresh every 5 min)
+idle_kiosk.py (Chrome kiosk after 2 idle min) ──> http://127.0.0.1:8765/  (web/index.html: slideshow engine)
+                                                     ├── /api/config          config/slides.json
+                                                     ├── /api/slide/<id>      server.py SOURCES[slide.source](slide.options), cached
+                                                     └── slides/<type>.js     one file per slide look
+probe-homelab.sh (every 15 min) ──> ~/Library/Caches/ambient-display/homelab.txt ──> status source
 ```
 
-`server.py` (Python 3, stdlib plus `icalendar` and `recurring-ical-events` in `.venv`) aggregates:
+`server.py` (Python 3, stdlib plus `icalendar`, `recurring-ical-events`, `websocket-client` in `.venv`) has one function per data source in `SOURCES`, each with a cache TTL. A background thread keeps every enabled slide's data warm so slide changes never wait.
 
-| Source | How |
+| Source | Gets data from |
 |---|---|
-| US holidays | Google's public holiday iCal |
-| Personal calendar | private iCal URL from 1Password `op://Agents/Google Calendar iCal (personal)/credential`; until that item exists, `data/events-snapshot.json` |
-| Birthdays, anniversaries | `data/annual.json` (yearly; edit by hand) |
-| Home | Home Assistant REST, token `op://Agents/HA agent token/credential` |
-| Tasks | tasks.markcheli.com, key `op://Agents/Tasks API key/credential` |
-| Homelab | Uptime Kuma public status page; `ssh 83rr-poweredge` every 30 min for containers, last backup, `/storage` use |
-| Weather | Open-Meteo, fetched by the page itself (no key) |
+| `calendar` | Google public US-holiday iCal; personal calendar's private iCal (1Password `Google Calendar iCal (personal)`, read by item ID); yearly birthdays/anniversaries in `data/annual.json`; calendar titles like "Dad's Birthday" become birthdays and merge |
+| `ha_history` | Home Assistant REST `/api/history/period`, bucketed (default 10 min), `sun.sun` for night shading. Options: `hours`, `bucketMinutes`, `unit`, `nightShading`, `series: [{entity, attribute?, label}]` |
+| `tasks` | tasks.markcheli.com `/api/cycles/current` (personal, professional), key `op://Agents/Tasks API key/credential` |
+| `status` | Home Assistant `/api/states`, Uptime Kuma public status page, and the probe file (containers, last backup, `/storage`) |
+| weather | Open-Meteo, fetched by the page itself (no key) |
 
-Secrets are read with the read-only 1Password service account (token in the login Keychain item `OP_SERVICE_ACCOUNT_TOKEN`), kept in memory, never logged. Every source fails soft; failures show in the footer.
+Secrets come from the read-only 1Password service account (token in the login Keychain item `OP_SERVICE_ACCOUNT_TOKEN`), stay in memory and are never logged. A failing source only blanks its own slide.
+
+**Why the probe is separate:** macOS Local Network privacy blocks LAN connections from processes the launchd-run Python spawns ("No route to host"), while `ssh` started by launchd directly is allowed. So `probe-homelab.sh` runs as its own LaunchAgent.
+
+## Changing the slideshow
+
+- **Reorder, retime, hide:** edit `config/slides.json` (`seconds`, `enabled`, order of the array). Takes effect within a minute.
+- **Another Home Assistant chart:** copy the `temperature` entry, give it a new `id`, `title`, and `options.series` (any numeric entities; `attribute` for things like `current_temperature`). Up to 8 series; colors come from the validated palette in order.
+- **A new kind of slide:** add `web/slides/<type>.js` exporting `render(el, data, slide)` (return `{ tick }` for a per-second update), and if it needs new data, add a function to `SOURCES` in `server.py` and restart the server (`launchctl kickstart -k gui/$(id -u)/com.markcheli.ambient-display`).
+- **Preview one slide:** `http://127.0.0.1:8765/?slide=<id>` (no fade). Render it headless at the monitor's size with Chrome `--headless=new --window-size=2560,1440 --screenshot=out.png`.
 
 `data/` is git-ignored because it holds personal names and dates.
 
@@ -45,7 +62,7 @@ open http://127.0.0.1:8765/                                      # preview
 open "http://127.0.0.1:8765/?slide=3"                           # preview a rotating slide
 ```
 
-As login items: `./install.sh` loads `launchd/com.markcheli.ambient-display.plist` (server) and `launchd/com.markcheli.ambient-kiosk.plist` (idle watcher), both RunAtLoad and KeepAlive, logs in `~/Library/Logs/ambient-display/`. `./install.sh --uninstall` removes them. Change the idle delay with `AMBIENT_IDLE_MINUTES` in the kiosk plist.
+As login items: `./install.sh` loads `launchd/com.markcheli.ambient-display.plist` (server), `launchd/com.markcheli.ambient-kiosk.plist` (idle watcher) and `launchd/com.markcheli.ambient-probe.plist` (homelab probe, every 15 min), logs in `~/Library/Logs/ambient-display/`. `./install.sh --uninstall` removes them. Change the idle delay with `AMBIENT_IDLE_MINUTES` in the kiosk plist.
 
 ## Going live on the personal calendar
 

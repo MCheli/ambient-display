@@ -2,12 +2,13 @@
 # Install (or reinstall) the home display login items on this Mac.
 #   com.markcheli.ambient-display  data server on http://127.0.0.1:8765/
 #   com.markcheli.ambient-kiosk    opens the page full-screen after 2 idle minutes
+#   com.markcheli.ambient-probe    every 15 min: ssh homelab probe for the status slide
 # Re-runnable. Uninstall with:  ./install.sh --uninstall
 set -e
 cd "${0:A:h}"
 UID_=$(id -u)
 mkdir -p ~/Library/Logs/ambient-display ~/Library/LaunchAgents
-for name in ambient-display ambient-kiosk; do
+for name in ambient-display ambient-kiosk ambient-probe; do
   label="com.markcheli.$name"
   launchctl bootout "gui/$UID_/$label" 2>/dev/null || true
   # bootout is asynchronous; bootstrapping before it finishes fails with "5: Input/output error"
