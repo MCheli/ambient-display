@@ -55,3 +55,42 @@ export function tickHeader(el) {
   el.querySelectorAll("[data-ampm]").forEach(x => x.textContent = c.ampm);
   el.querySelectorAll("[data-date]").forEach(x => x.textContent = d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }));
 }
+
+// Simple multi-line SVG chart shared by the money and server slides. One y-axis only.
+//   series: [{ points: [[x, y], ...], color, width?, dash?, label?, dot? }]
+//   opts: { xMin, xMax, yMin?, yMax, yTicks: [values], yFmt, xTicks: [[x, label]], pad?, area? }
+// Text stays in text tokens; color is only on the marks. A series with `label` gets a direct label at its end.
+export function lineChart(svg, series, o) {
+  const W = Math.max(300, svg.clientWidth || svg.getBoundingClientRect().width), H = Math.max(120, svg.clientHeight || svg.getBoundingClientRect().height);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const pad = { l: 90, r: 24, t: 14, b: 38, ...(o.pad || {}) };
+  const yMin = o.yMin ?? 0, x = v => pad.l + (v - o.xMin) / ((o.xMax - o.xMin) || 1) * (W - pad.l - pad.r);
+  const y = v => pad.t + (o.yMax - v) / ((o.yMax - yMin) || 1) * (H - pad.t - pad.b);
+  let g = "";
+  for (const v of o.yTicks || []) g += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/>` +
+    `<text x="${pad.l - 12}" y="${y(v) + 7}" text-anchor="end" fill="var(--muted)" font-size="20" style="font-variant-numeric:tabular-nums">${o.yFmt ? o.yFmt(v) : v}</text>`;
+  for (const [v, label] of o.xTicks || []) g += `<line x1="${x(v)}" x2="${x(v)}" y1="${H - pad.b}" y2="${H - pad.b + 5}" stroke="var(--line)"/>` +
+    `<text x="${x(v)}" y="${H - 8}" text-anchor="middle" fill="var(--muted)" font-size="20">${label}</text>`;
+  for (const s of series) {
+    const pts = s.points.filter(p => p[1] != null);
+    if (!pts.length) continue;
+    const d = pts.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
+    if (s.area) g += `<path d="${d}L${x(pts.at(-1)[0]).toFixed(1)},${y(yMin)}L${x(pts[0][0]).toFixed(1)},${y(yMin)}Z" fill="${s.color}" fill-opacity=".12"/>`;
+    g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 3}" stroke-linejoin="round" stroke-linecap="round"${s.dash ? ` stroke-dasharray="${s.dash}"` : ""}/>`;
+    const [lx, ly] = pts.at(-1);
+    if (s.dot !== false) g += `<circle cx="${x(lx)}" cy="${y(ly)}" r="7" fill="${s.color}" stroke="var(--panel)" stroke-width="2"/>`;
+    if (s.label) g += `<text x="${x(lx) + (s.labelDx ?? 14)}" y="${y(ly) + (s.labelDy ?? 7)}" fill="var(--text)" font-size="21"${s.labelAnchor ? ` text-anchor="${s.labelAnchor}"` : ""}>${s.label}</text>`;
+  }
+  svg.innerHTML = g;
+  return { x, y, W, H, pad };
+}
+
+// Round a max up to a "nice" axis top and return evenly spaced ticks.
+export function niceTicks(max, n = 4) {
+  if (!(max > 0)) return { top: 1, ticks: [0, 1] };
+  const raw = max / n, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw);
+  const top = Math.ceil(max / step) * step;
+  return { top, ticks: Array.from({ length: Math.round(top / step) + 1 }, (_, i) => +(i * step).toFixed(6)) };
+}
+export const usd = (v, digits = 0) => v == null ? "—" : (v < 0 ? "−" : "") + "$" + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+export const usdShort = v => v >= 1000 ? `$${(v / 1000).toFixed(v % 1000 ? 1 : 0)}k` : `$${Math.round(v)}`;

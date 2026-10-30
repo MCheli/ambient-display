@@ -43,11 +43,13 @@ OP = "/opt/homebrew/bin/op"
 
 HA_URL = "https://home.markcheli.com"
 TASKS_URL = "https://tasks.markcheli.com"
+TALLIED_URL = "https://money.markcheli.com/api/v1"
 KUMA_URL = "https://status.markcheli.com/api/status-page/heartbeat/homelab"
 HOLIDAYS_ICS = "https://calendar.google.com/calendar/ical/en.usa%23holiday%40group.v.calendar.google.com/public/basic.ics"
 SECRETS = {
     "ha": "op://Agents/HA agent token/credential",
     "tasks": "op://Agents/Tasks API key/credential",
+    "tallied": "op://Agents/Tallied API key/credential",   # read-only key "ambient-display"
     # Item "Google Calendar iCal (personal)", referenced by ID because op:// paths can't contain "(".
     "ics_personal": "op://Agents/g2hiv5u6aarvysgjtawefw254m/credential",
 }
@@ -357,12 +359,120 @@ def src_ha_history(opts: dict) -> dict:
             "nights": nights, "unit": opts.get("unit", "")}
 
 
+def src_money(opts: dict) -> dict:
+    """Tallied's "Spending this month" pace and last week's recap. Only spending figures go to the screen:
+    the recap's net worth and income fields are dropped here on purpose (Mark's call, 2026-10-30)."""
+    key = secret("tallied")
+    if not key:
+        raise RuntimeError("no Tallied API key")
+    hdr = {"X-API-Key": key, "Accept": "application/json"}
+    pace = json.loads(get(f"{TALLIED_URL}/recap/month-pace", hdr))
+    week = json.loads(get(f"{TALLIED_URL}/recap/weekly", hdr))
+    keep_pace = ("month", "last_month", "days_in_month", "this_month", "last_month_series", "this_total",
+                 "same_day_last_month", "last_month_total")
+    keep_week = ("week_start", "week_end", "complete", "spending", "prior_weekly_avg", "transaction_count",
+                 "uncategorized", "categories", "largest", "upcoming_bills")
+    return {"pace": {k: pace.get(k) for k in keep_pace}, "week": {k: week.get(k) for k in keep_week}}
+
+
+ACTIVE_STATES = {"on", "unlocked", "open", "home", "detected", "playing"}
+
+
+def src_ha_timeline(opts: dict) -> dict:
+    """On/off style history (locks, motion, occupancy, people) as merged state spans per entity.
+    Options: hours, nightShading, groups: [{label, rows: [{entity, label}]}]."""
+    hours = float(opts.get("hours", 12))
+    end = now()
+    start = end - dt.timedelta(hours=hours)
+    groups = opts.get("groups", [])
+    ids = [r["entity"] for g in groups for r in g.get("rows", [])]
+    if opts.get("nightShading"):
+        ids.append("sun.sun")
+    q = urllib.parse.urlencode({"filter_entity_id": ",".join(ids), "end_time": end.isoformat()})
+    raw = ha_get(f"/api/history/period/{urllib.parse.quote(start.isoformat())}?{q}")
+    by_id = {lst[0]["entity_id"]: lst for lst in raw if lst}
+    t0, t1 = start.timestamp(), end.timestamp()
+
+    def spans(eid: str) -> list[list]:
+        out: list[list] = []   # [start, end, state]
+        for st in by_id.get(eid, []):
+            ts = max(dt.datetime.fromisoformat(st["last_changed"]).timestamp(), t0)
+            if out and out[-1][2] == st["state"]:
+                continue
+            if out:
+                out[-1][1] = ts
+            out.append([ts, t1, st["state"]])
+        return [s for s in out if s[1] > s[0]]
+
+    out_groups = []
+    for g in groups:
+        rows = []
+        for r in g.get("rows", []):
+            sp = spans(r["entity"])
+            active = [s for s in sp if s[2] in ACTIVE_STATES]
+            rows.append({"label": r.get("label") or r["entity"], "entity": r["entity"],
+                         "spans": [[round(a), round(b), s] for a, b, s in sp],
+                         "state": sp[-1][2] if sp else None,
+                         "events": sum(1 for s in active if s[0] > t0),
+                         "activeMinutes": round(sum(b - a for a, b, _ in active) / 60)})
+        out_groups.append({"label": g.get("label", ""), "rows": rows})
+
+    nights = []
+    if opts.get("nightShading"):
+        nights = [[a, b] for a, b, s in spans("sun.sun") if s == "below_horizon"]
+    return {"start": t0, "end": t1, "groups": out_groups, "nights": nights}
+
+
+METRICS = Path.home() / "Library/Caches/ambient-display/metrics"
+DISK_LABELS = {"/": "System", "/data": "Data", "/storage": "Storage", "/mnt/nas": "NAS"}
+
+
+def src_server(opts: dict) -> dict:
+    """83rr-poweredge stats from the Prometheus query results probe-metrics.sh leaves in METRICS
+    (LaunchAgent com.markcheli.ambient-metrics, every minute; see that script for why it's separate)."""
+    status = json.loads((METRICS / "_status.json").read_text())
+    if status.get("error"):
+        raise RuntimeError(status["error"])
+
+    def res(name):
+        return json.loads((METRICS / f"{name}.json").read_text())["data"]["result"]
+
+    def one(name):
+        r = res(name)
+        return float(r[0]["value"][1]) if r else None
+
+    def series(name):
+        r = res(name)
+        return [[int(t), round(float(v), 2)] for t, v in r[0]["values"]] if r else []
+
+    size = {r["metric"]["mountpoint"]: float(r["value"][1]) for r in res("disks")}
+    free = {r["metric"]["mountpoint"]: float(r["value"][1]) for r in res("disksFree")}
+    disks = [{"mount": m, "label": DISK_LABELS.get(m, m), "sizeBytes": size[m],
+              "usedPct": round(100 * (1 - free.get(m, 0) / size[m]), 1)}
+             for m in DISK_LABELS if size.get(m)]
+    load = {r["metric"]["__name__"]: round(float(r["value"][1]), 2) for r in res("load")}
+    return {
+        "at": status.get("at"), "stale": time.time() - status.get("at", 0) > 300, "failed": status.get("failed", 0),
+        "cpu": one("cpu"), "mem": one("mem"), "memTotal": one("memTotal"), "cores": one("cores"),
+        "netIn": one("netIn"), "netOut": one("netOut"), "containers": one("containers"),
+        "uptime": one("uptime"), "targetsUp": one("targetsUp"), "targetsDown": one("targetsDown"),
+        "load": [load.get("node_load1"), load.get("node_load5"), load.get("node_load15")],
+        "disks": disks,
+        "topCpu": [{"name": r["metric"].get("name"), "value": round(float(r["value"][1]), 1)} for r in res("topCpu")],
+        "topMem": [{"name": r["metric"].get("name"), "value": float(r["value"][1])} for r in res("topMem")],
+        "series": {k: series(k + "Series") for k in ("cpu", "mem", "netIn", "netOut")},
+    }
+
+
 # name -> (function, cache TTL seconds)
 SOURCES = {
     "calendar": (src_calendar, 300),
     "tasks": (src_tasks, 120),
     "status": (src_status, 120),
     "ha_history": (src_ha_history, 300),
+    "ha_timeline": (src_ha_timeline, 120),
+    "money": (src_money, 900),
+    "server": (src_server, 30),
 }
 
 

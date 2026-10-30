@@ -21,7 +21,7 @@
       "enabled": true,
       "options": {
         "hours": 24,
-        "unit": "°F",
+        "unit": "\u00b0F",
         "nightShading": true,
         "series": [
           {
@@ -63,6 +63,118 @@
       "type": "tasks",
       "title": "To do",
       "source": "tasks",
+      "seconds": 30,
+      "enabled": true
+    },
+    {
+      "id": "presence",
+      "type": "ha-timeline",
+      "title": "Around the house",
+      "subtitle": "Doors, motion and rooms",
+      "source": "ha_timeline",
+      "seconds": 30,
+      "enabled": true,
+      "options": {
+        "hours": 12,
+        "nightShading": true,
+        "groups": [
+          {
+            "label": "Doors",
+            "activeLabel": "Unlocked",
+            "rows": [
+              {
+                "entity": "lock.front",
+                "label": "Front door"
+              },
+              {
+                "entity": "lock.back",
+                "label": "Back door"
+              },
+              {
+                "entity": "lock.basement",
+                "label": "Basement door"
+              }
+            ]
+          },
+          {
+            "label": "Motion",
+            "activeLabel": "Motion",
+            "words": {
+              "on": "Motion"
+            },
+            "rows": [
+              {
+                "entity": "binary_sensor.breezeway_motion_motion",
+                "label": "Breezeway"
+              },
+              {
+                "entity": "binary_sensor.hue_motion_sensor_5_motion",
+                "label": "Dining room"
+              },
+              {
+                "entity": "binary_sensor.top_of_stairs_sensor_motion",
+                "label": "Top of stairs"
+              },
+              {
+                "entity": "binary_sensor.bedroom_motion_sensor_motion",
+                "label": "Bedroom"
+              },
+              {
+                "entity": "binary_sensor.master_bathroom_motion_motion",
+                "label": "Master bath"
+              }
+            ]
+          },
+          {
+            "label": "Rooms",
+            "activeLabel": "Occupied",
+            "words": {
+              "on": "Occupied"
+            },
+            "rows": [
+              {
+                "entity": "binary_sensor.kitchen_occupancy",
+                "label": "Kitchen"
+              },
+              {
+                "entity": "binary_sensor.living_room_occupancy",
+                "label": "Living room"
+              },
+              {
+                "entity": "binary_sensor.office_occupancy",
+                "label": "Office"
+              },
+              {
+                "entity": "binary_sensor.spare_bedroom_occupancy",
+                "label": "Spare bedroom"
+              },
+              {
+                "entity": "binary_sensor.primary_bathroom_occupancy",
+                "label": "Primary bath"
+              },
+              {
+                "entity": "binary_sensor.basement_work_area_occupancy",
+                "label": "Basement work area"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "money",
+      "type": "money",
+      "title": "Spending",
+      "source": "money",
+      "seconds": 30,
+      "enabled": true
+    },
+    {
+      "id": "server",
+      "type": "server",
+      "title": "Server",
+      "subtitle": "83rr-poweredge",
+      "source": "server",
       "seconds": 30,
       "enabled": true
     },
