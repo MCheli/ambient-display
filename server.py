@@ -453,7 +453,8 @@ ACTIVE_STATES = {"on", "unlocked", "open", "home", "detected", "playing"}
 
 def src_ha_timeline(opts: dict) -> dict:
     """On/off style history (locks, motion, occupancy, people) as merged state spans per entity.
-    Options: hours, nightShading, groups: [{label, rows: [{entity, label}]}]."""
+    Options: hours, nightShading, groups: [{label, rows: [{entity, label, kind?}]}]; kind "location" = a person
+    entity whose every zone is drawn (home, named places, away), not just on/off."""
     hours = float(opts.get("hours", 12))
     end = now()
     start = end - dt.timedelta(hours=hours)
@@ -483,7 +484,7 @@ def src_ha_timeline(opts: dict) -> dict:
         for r in g.get("rows", []):
             sp = spans(r["entity"])
             active = [s for s in sp if s[2] in ACTIVE_STATES]
-            rows.append({"label": r.get("label") or r["entity"], "entity": r["entity"],
+            rows.append({"label": r.get("label") or r["entity"], "entity": r["entity"], "kind": r.get("kind"),
                          "spans": [[round(a), round(b), s] for a, b, s in sp],
                          "state": sp[-1][2] if sp else None,
                          "events": sum(1 for s in active if s[0] > t0),

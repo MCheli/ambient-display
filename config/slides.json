@@ -86,7 +86,7 @@
       "id": "presence",
       "type": "ha-timeline",
       "title": "Around the house",
-      "subtitle": "Doors, motion and rooms",
+      "subtitle": "Where I am, doors, motion and rooms",
       "source": "ha_timeline",
       "seconds": 30,
       "enabled": true,
@@ -94,6 +94,20 @@
         "hours": 12,
         "nightShading": true,
         "groups": [
+          {
+            "label": "Where",
+            "words": {
+              "home": "Home",
+              "not_home": "Away"
+            },
+            "rows": [
+              {
+                "entity": "person.mark_cheli",
+                "label": "Mark",
+                "kind": "location"
+              }
+            ]
+          },
           {
             "label": "Doors",
             "activeLabel": "Unlocked",
@@ -110,7 +124,8 @@
                 "entity": "lock.basement",
                 "label": "Basement door"
               }
-            ]
+            ],
+            "color": "var(--s1)"
           },
           {
             "label": "Motion",
@@ -139,7 +154,8 @@
                 "entity": "binary_sensor.master_bathroom_motion_motion",
                 "label": "Master bath"
               }
-            ]
+            ],
+            "color": "var(--s2)"
           },
           {
             "label": "Rooms",
@@ -172,7 +188,8 @@
                 "entity": "binary_sensor.basement_work_area_occupancy",
                 "label": "Basement work area"
               }
-            ]
+            ],
+            "color": "var(--s3)"
           }
         ]
       }

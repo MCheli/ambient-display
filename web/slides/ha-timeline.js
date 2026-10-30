@@ -3,6 +3,8 @@
 // motion, occupied); the thin track is the resting state; hatched = unavailable. Night is shaded.
 // Data: source "ha_timeline" -> { start, end, nights: [[t0,t1]], groups: [{label, rows: [{label, spans: [[t0,t1,state]], state, events, activeMinutes}]}] }
 // Colors: one categorical slot per group, in fixed order (--s1, --s2, ...), or options.groups[i].color.
+// Rows with kind "location" (a person entity) draw every zone: Home in --s4, each other named place in the next
+// free slot with its name in the bar, Away as a thin neutral line.
 import { esc, headerHtml, tickHeader } from "../lib.js";
 
 const CSS = `
@@ -19,6 +21,7 @@ const CSS = `
 .tl-card .state.on { fill: var(--text); font-weight: 600; }
 .tl-card .state.off { fill: var(--faint); }
 .tl-card .count { fill: var(--faint); font-size: 18px; font-variant-numeric: tabular-nums; }
+.tl-card .place { font-size: 18px; font-weight: 600; fill: #0b0d10; }
 .tl-card .nowline { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 3 5; }
 .tl-key { display: flex; gap: 1.6vw; font-size: 1.8vh; color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 400; }
 .tl-key span { display: inline-flex; align-items: center; gap: .5vw; }
@@ -26,8 +29,10 @@ const CSS = `
 `;
 
 const ACTIVE = new Set(["on", "unlocked", "open", "home", "detected", "playing"]);
+const PLACE_COLORS = ["var(--s5)", "var(--s7)", "var(--s8)", "var(--s6)"];
 const WORDS = { on: "Active", off: "Clear", unlocked: "Unlocked", locked: "Locked", home: "Home", not_home: "Away",
   open: "Open", closed: "Closed", unavailable: "Offline", unknown: "Unknown" };
+const fmtTime = (t, t0) => t == null || t <= t0 + 60 ? "earlier" : new Date(t * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 const fmtHour = t => { const d = new Date(t * 1000), h = d.getHours(); return h === 0 ? "12 AM" : h === 12 ? "Noon" : `${(h + 11) % 12 + 1} ${h < 12 ? "AM" : "PM"}`; };
 
 export async function render(el, data, slide) {
@@ -38,7 +43,9 @@ export async function render(el, data, slide) {
   const hours = Math.round((data.end - data.start) / 3600);
   el.innerHTML = `<div class="tl-slide">${headerHtml(slide)}
     <div class="card tl-card"><h3>Last ${hours} hours
-      <span class="tl-key">${data.groups.map((g, gi) => `<span><i style="background:${color(gi)}"></i>${esc(opts.groups?.[gi]?.activeLabel || g.label)}</span>`).join("")}
+      <span class="tl-key">${data.groups.map((g, gi) => g.rows.every(r => r.kind === "location")
+        ? `<span><i style="background:var(--s4)"></i>Home</span><span><i style="background:var(--faint);height:.35vh"></i>Away</span>`
+        : `<span><i style="background:${color(gi)}"></i>${esc(opts.groups?.[gi]?.activeLabel || g.label)}</span>`).join("")}
       ${opts.nightShading ? `<span><i style="background:#ffffff14;border:1px solid var(--line)"></i>Night</span>` : ""}</span></h3>
       <svg></svg></div></div>`;
   tickHeader(el);
@@ -73,6 +80,22 @@ function draw(svg, data, color, words) {
       const cy = y + rowH / 2;
       g += `<text class="name" x="0" y="${cy + 9}">${esc(r.label)}</text>`;
       g += `<line class="track" x1="${pad.l}" x2="${pad.l + plotW}" y1="${cy}" y2="${cy}"/>`;
+      if (r.kind === "location") {
+        const places = [...new Set(r.spans.map(sp => sp[2]).filter(s => !["home", "not_home", "unavailable", "unknown"].includes(s)))];
+        const color = s => s === "home" ? "var(--s4)" : PLACE_COLORS[places.indexOf(s) % PLACE_COLORS.length];
+        for (const [a, b, s] of r.spans) {
+          if (s === "unavailable" || s === "unknown") continue;
+          const xa = x(a), wd = Math.max(4, x(b) - xa), away = s === "not_home", h = away ? 4 : barH;
+          g += `<rect x="${xa.toFixed(1)}" y="${cy - h / 2}" width="${wd.toFixed(1)}" height="${h}" rx="${Math.min(4, wd / 2)}" fill="${away ? "var(--faint)" : color(s)}"/>`;
+          const name = w[s] || s;
+          if (!away && wd > name.length * 10.5 + 20) g += `<text class="place" x="${(xa + wd / 2).toFixed(1)}" y="${cy + 6}" text-anchor="middle">${esc(name)}</text>`;
+        }
+        const st = r.state;
+        g += `<text class="state on" x="${W - pad.r + 24}" y="${cy + 2}">${esc(w[st] || st || "—")}</text>`;
+        g += `<text class="count" x="${W - pad.r + 24}" y="${cy + 24}">${st === "home" ? "home" : "away"} since ${fmtTime(r.spans.at(-1)?.[0], data.start)}</text>`;
+        y += rowH;
+        continue;
+      }
       for (const [a, b, s] of r.spans) {
         if (!ACTIVE.has(s) && s !== "unavailable") continue;
         const xa = x(a), wd = Math.max(4, x(b) - xa);   // short motion blips stay visible
