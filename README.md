@@ -19,6 +19,8 @@ A slideshow. Slides, their order and timing live in `config/slides.json`; edits 
 | `calendar` | `calendar` | `calendar` | Big date and clock, month progress, this month plus the next two, coming-up list (events, holidays, birthdays, anniversaries), 6-day weather |
 | `temperature` | `ha-history` | `ha_history` | 24 h line chart of 4 room sensors, the outdoor station and two mini-splits (same set as HA's Monitoring → Temperature view), night shaded; "now" column with each sensor's 24 h low and high |
 | `tasks` | `tasks` | `tasks` | Open tasks, Personal and Professional side by side, with days open and push-forward count |
+| `quote` | `quote` | `quote` | Quote of the day from ZenQuotes (same source as the daily report), large serif type |
+| `onthisday` | `onthisday` | `onthisday` | One of Wikipedia's curated "On this day" events for today, a different one each time round: year, how many years ago, the event, its article's summary and picture |
 | `presence` | `ha-timeline` | `ha_timeline` | 12 h timeline of the 3 door locks, 5 motion sensors and 6 room-occupancy sensors (same set as HA's Monitoring → History view), night shaded, current state and activity count per row |
 | `money` | `money` | `money` | Tallied: this month's running spending total against last month's, and last week's recap (spent vs 4-week average, top categories, largest purchases). Spending only: net worth and income are dropped server-side |
 | `server` | `server` | `server` | 83rr-poweredge from Prometheus: CPU, memory, containers, network, 6 h CPU/memory and network charts, disks, busiest containers (a calmer take on Grafana's Infrastructure Overview) |
@@ -44,6 +46,8 @@ probe-metrics.sh (every minute) ──> ~/Library/Caches/ambient-display/metrics
 | `calendar` | Google public US-holiday iCal; personal calendar's private iCal (1Password `Google Calendar iCal (personal)`, read by item ID); yearly birthdays/anniversaries in `data/annual.json`; calendar titles like "Dad's Birthday" become birthdays and merge |
 | `ha_history` | Home Assistant REST `/api/history/period`, bucketed (default 10 min), `sun.sun` for night shading. Options: `hours`, `bucketMinutes`, `unit`, `nightShading`, `series: [{entity, attribute?, label}]` |
 | `tasks` | tasks.markcheli.com `/api/cycles/current` (personal, professional), key `op://Agents/Tasks API key/credential` |
+| `quote` | zenquotes.io `/api/today` (free, no key, credit shown), cached for the day; built-in list if it's down |
+| `onthisday` | Wikipedia REST `/feed/onthisday/selected/MM/DD` (no key), cached for the day; the main article per event is the linked one whose summary mentions the date |
 | `ha_timeline` | Home Assistant `/api/history/period`, merged into state spans per entity. Options: `hours`, `nightShading`, `groups: [{label, activeLabel, words?, rows: [{entity, label}]}]`; colored = on / unlocked / home |
 | `money` | money.markcheli.com `/api/v1/recap/month-pace` and `/recap/weekly`, read-only key "ambient-display" (`op://Agents/Tallied API key/credential`) |
 | `server` | Prometheus query results left by `probe-metrics.sh` (login: Keychain item `ambient-display-prometheus`, a copy of 1Password Agents/"PowerEdge Basic Auth"; re-copy with `./install.sh --prometheus-login`) |

@@ -375,6 +375,75 @@ def src_money(opts: dict) -> dict:
     return {"pace": {k: pace.get(k) for k in keep_pace}, "week": {k: week.get(k) for k in keep_week}}
 
 
+LOCAL_QUOTES = [  # fallback when ZenQuotes is down; same list as the daily report's
+    ("The best way out is always through.", "Robert Frost"),
+    ("Success is not final, failure is not fatal: it is the courage to continue that counts.", "Winston Churchill"),
+    ("Do the hard jobs first. The easy jobs will take care of themselves.", "Dale Carnegie"),
+    ("It does not matter how slowly you go as long as you do not stop.", "Confucius"),
+    ("Quality is not an act, it is a habit.", "Aristotle"),
+    ("Make it work, make it right, make it fast.", "Kent Beck"),
+    ("Simplicity is the ultimate sophistication.", "Leonardo da Vinci"),
+    ("Discipline equals freedom.", "Jocko Willink"),
+]
+_daily: dict[str, tuple[str, dict]] = {}   # source -> (local date, data): things that change once a day
+
+
+def src_quote(opts: dict) -> dict:
+    """ZenQuotes' quote of the day (free, no key; credit required), the same source as the daily report."""
+    day = today().isoformat()
+    if _daily.get("quote", ("",))[0] == day:
+        return _daily["quote"][1]
+    try:
+        q = json.loads(get("https://zenquotes.io/api/today", timeout=10))[0]
+        data = {"quote": q["q"], "author": q["a"], "source": "zenquotes"}
+        _daily["quote"] = (day, data)
+    except Exception:
+        q, a = LOCAL_QUOTES[today().toordinal() % len(LOCAL_QUOTES)]
+        data = {"quote": q, "author": a, "source": "local"}   # not cached, so ZenQuotes is retried
+    return data
+
+
+def src_onthisday(opts: dict) -> dict:
+    """Wikipedia's curated "On this day" events for today's date (the Main Page selection, so they're the
+    notable ones). The page picks one per showing. Each event carries its main article's summary and image."""
+    t = today()
+    if _daily.get("onthisday", ("",))[0] == t.isoformat():
+        return _daily["onthisday"][1]
+    raw = json.loads(get(f"https://en.wikipedia.org/api/rest_v1/feed/onthisday/selected/{t.month:02d}/{t.day:02d}",
+                         {"Accept": "application/json"}, timeout=20))
+    events = []
+    for e in raw.get("selected", []):
+        pages = [p for p in e.get("pages", []) if p.get("extract")]
+        if not e.get("year") or not pages:
+            continue
+        # The feed doesn't say which linked article is the event itself; the one whose summary mentions the
+        # date and year usually is ("...held on October 30, 2010"), otherwise the first link.
+        mname = dt.date(2000, t.month, 1).strftime("%B")
+        date_re = re.compile(rf"\b({mname} {t.day}\b|{t.day} {mname}\b)")
+        def score(i_p):
+            i, p = i_p
+            ex = p["extract"]
+            return (3 * bool(date_re.search(ex)) + 2 * (str(e["year"]) in ex) + (str(e["year"]) in p["titles"]["normalized"]), -i)
+        main = max(enumerate(pages), key=score)[1]
+        pages = [main] + [p for p in pages if p is not main]
+        img = None
+        for p in pages:
+            o, th = p.get("originalimage") or {}, p.get("thumbnail") or {}
+            if o.get("source"):
+                # a ~1000 px rendition is plenty for half the screen; small originals are used as-is
+                img = {"src": re.sub(r"/\d+px-", "/1000px-", th["source"]) if o.get("width", 0) > 1000 and th.get("source") else o["source"],
+                       "w": o.get("width"), "h": o.get("height"), "title": p["titles"]["normalized"]}
+                break
+        events.append({"year": e["year"], "text": e["text"], "title": main["titles"]["normalized"],
+                       "description": main.get("description", ""), "extract": main["extract"], "image": img,
+                       "related": [{"title": p["titles"]["normalized"], "description": p.get("description", "")}
+                                   for p in pages[1:4]]})
+    data = {"month": t.month, "day": t.day, "events": events}
+    if events:
+        _daily["onthisday"] = (t.isoformat(), data)
+    return data
+
+
 ACTIVE_STATES = {"on", "unlocked", "open", "home", "detected", "playing"}
 
 
@@ -472,6 +541,8 @@ SOURCES = {
     "ha_history": (src_ha_history, 300),
     "ha_timeline": (src_ha_timeline, 120),
     "money": (src_money, 900),
+    "quote": (src_quote, 600),
+    "onthisday": (src_onthisday, 600),
     "server": (src_server, 30),
 }
 

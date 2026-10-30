@@ -12,6 +12,14 @@
       "enabled": true
     },
     {
+      "id": "quote",
+      "type": "quote",
+      "title": "Quote of the day",
+      "source": "quote",
+      "seconds": 20,
+      "enabled": true
+    },
+    {
       "id": "temperature",
       "type": "ha-history",
       "title": "Temperature",
@@ -64,6 +72,14 @@
       "title": "To do",
       "source": "tasks",
       "seconds": 30,
+      "enabled": true
+    },
+    {
+      "id": "onthisday",
+      "type": "onthisday",
+      "title": "On this day",
+      "source": "onthisday",
+      "seconds": 35,
       "enabled": true
     },
     {
