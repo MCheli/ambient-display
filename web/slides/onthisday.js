@@ -65,8 +65,14 @@ export async function render(el, data, slide) {
   const ex = el.querySelector(".od-extract"), card = el.querySelector(".od-about");
   const room = card.clientHeight - (ex.offsetTop - card.offsetTop) - (el.querySelector(".od-rel")?.offsetHeight || 0) - 24;
   ex.style.webkitLineClamp = Math.max(2, Math.floor(room / parseFloat(getComputedStyle(ex).lineHeight)));
+  // If the picture fails, try the full-size original, then drop the picture rather than show a broken box.
   const img = el.querySelector(".od-pic img");
-  if (img && !img.complete) await new Promise(r => { img.onload = img.onerror = r; setTimeout(r, 4000); });
+  if (img) {
+    const loaded = () => new Promise(r => { if (img.complete) return r(img.naturalWidth > 0); img.onload = () => r(true); img.onerror = () => r(false); setTimeout(() => r(img.naturalWidth > 0), 6000); });
+    let ok = await loaded();
+    if (!ok && e.image.fallback && img.src !== e.image.fallback) { img.src = e.image.fallback; ok = await loaded(); }
+    if (!ok) img.closest(".od-pic").outerHTML = `<div class="card od-none">No picture for this one</div>`;
+  }
   tickHeader(el);
   return { tick: () => tickHeader(el) };
 }

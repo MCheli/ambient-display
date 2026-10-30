@@ -73,7 +73,7 @@ const enabled = () => (config?.slides || []).filter(s => pin ? s.id === pin : s.
 async function build(slide) {
   const layer = document.createElement("div");
   layer.className = "layer";
-  layer.style.setProperty("--fade", pin ? "0ms" : (config.transitionMs ?? 1200) + "ms");  // previews: no fade
+  layer.style.setProperty("--fade", pin ? "0ms" : (config.transitionMs ?? 800) + "ms");  // previews: no fade
   stage.appendChild(layer);                 // in the DOM (still transparent) so slides can measure themselves
   let mod, payload;
   try {
@@ -103,10 +103,15 @@ async function next() {
   idx = (idx + 1) % list.length;
   const slide = list[idx];
   const built = await build(slide);
+  const old = current; current = built;
+  // Fade the old slide all the way out before the new one fades in, so the two never show through each other.
+  if (old) {
+    old.layer.classList.remove("on");
+    await new Promise(r => setTimeout(r, pin ? 0 : (config.transitionMs ?? 800) + 100));
+    old.layer.remove();
+  }
   void built.layer.offsetWidth;            // start the fade from opacity 0
   built.layer.classList.add("on");
-  const old = current; current = built;
-  if (old) setTimeout(() => old.layer.remove(), (config.transitionMs ?? 1200) + 200);
   pips(list, slide);
   current.tick?.();
   timer = setTimeout(next, (slide.seconds || config.defaultSeconds || 30) * 1000);

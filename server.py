@@ -430,8 +430,10 @@ def src_onthisday(opts: dict) -> dict:
         for p in pages:
             o, th = p.get("originalimage") or {}, p.get("thumbnail") or {}
             if o.get("source"):
-                # a ~1000 px rendition is plenty for half the screen; small originals are used as-is
-                img = {"src": re.sub(r"/\d+px-", "/1000px-", th["source"]) if o.get("width", 0) > 1000 and th.get("source") else o["source"],
+                # a 960 px rendition is plenty for half the screen; small originals are used as-is. Wikimedia only
+                # serves its standard thumbnail widths (e.g. 500, 960, 1280); others such as 1000 get HTTP 400.
+                img = {"src": re.sub(r"/\d+px-", "/960px-", th["source"]) if o.get("width", 0) > 960 and th.get("source") else o["source"],
+                       "fallback": o["source"],
                        "w": o.get("width"), "h": o.get("height"), "title": p["titles"]["normalized"]}
                 break
         events.append({"year": e["year"], "text": e["text"], "title": main["titles"]["normalized"],

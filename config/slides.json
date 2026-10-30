@@ -1,7 +1,7 @@
 {
   "_about": "The home display's slideshow. Slides play in this order; set enabled false to skip one. 'type' picks web/slides/<type>.js, 'source' picks a data source in server.py (SOURCES), 'options' go to both. Edits are picked up within a minute, no restart needed.",
   "defaultSeconds": 30,
-  "transitionMs": 1200,
+  "transitionMs": 800,
   "slides": [
     {
       "id": "calendar",
