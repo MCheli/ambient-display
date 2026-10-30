@@ -95,7 +95,14 @@ function pips(list, active) {
     ? list.map(s => `<span class="${s.id === active.id ? "on" : ""}">${s.title || s.id}</span>`).join("") : "";
 }
 
+let busy = false;
 async function next() {
+  if (busy) return;                        // a slide change is already under way (e.g. Space pressed mid-fade)
+  busy = true;
+  try { await advance(); } finally { busy = false; }
+}
+
+async function advance() {
   clearTimeout(timer);
   await loadConfig();
   const list = enabled();
@@ -116,6 +123,16 @@ async function next() {
   current.tick?.();
   timer = setTimeout(next, (slide.seconds || config.defaultSeconds || 30) * 1000);
 }
+
+// Space skips to the next slide. Every Space press and release is reported to the server so the idle
+// watcher (idle_kiosk.py) knows that input was this and keeps the display up instead of closing it.
+const reportKey = () => fetch("/api/key", { method: "POST" }).catch(() => {});
+document.addEventListener("keydown", e => {
+  if (e.code !== "Space") return;
+  e.preventDefault(); reportKey();
+  if (!e.repeat) next();
+});
+document.addEventListener("keyup", e => { if (e.code === "Space") reportKey(); });
 
 setInterval(() => current?.tick?.(), 1000);
 // Burn-in protection: drift the whole stage a few pixels every 3 minutes.

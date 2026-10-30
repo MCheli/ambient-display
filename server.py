@@ -4,6 +4,7 @@ Serves web/ on http://127.0.0.1:8765/ plus:
   GET /api/config          the slideshow definition (config/slides.json)
   GET /api/slide/<id>      data for one slide, from the source the slide names
   GET /healthz
+  POST /api/key            the page saw Space (skip slide); GET returns when, for idle_kiosk.py
 
 Data sources live in SOURCES below. Each is a function (options) -> dict that may be
 slow; results are cached per (source, options) for the source's TTL, and a background
@@ -65,6 +66,7 @@ log = logging.getLogger("ambient")
 _secrets: dict[str, str | None] = {}
 _cache: dict[str, tuple[float, dict]] = {}
 _cache_lock = threading.Lock()
+_last_key = 0.0   # time.time() of the last Space press/release the kiosk page reported
 
 
 # ---------------------------------------------------------------- helpers ----
@@ -599,6 +601,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == "/healthz":
             self.send_response(200); self.end_headers(); self.wfile.write(b"ok"); return
+        if path == "/api/key":
+            return self._json({"last": _last_key})
         if path == "/api/config":
             try:
                 return self._json({**load_config(), "_build": build_id()})
@@ -618,6 +622,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path.endswith((".js", ".html", ".json", ".css")):
             self.extensions_map.update({".js": "text/javascript"})
         return super().do_GET()
+
+    def do_POST(self):
+        global _last_key
+        if urllib.parse.urlparse(self.path).path == "/api/key":
+            _last_key = time.time()
+            return self._json({"ok": True})
+        return self._json({"error": "not found"}, 404)
 
     def end_headers(self):
         if not self.path.startswith("/api/"):

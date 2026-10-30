@@ -26,6 +26,8 @@ A slideshow. Slides, their order and timing live in `config/slides.json`; edits 
 | `server` | `server` | `server` | 83rr-poweredge from Prometheus: CPU, memory, containers, network, 6 h CPU/memory and network charts, disks, busiest containers (a calmer take on Grafana's Infrastructure Overview) |
 | `status` | `status` | `status` | Home Assistant tiles and homelab health. **Disabled**; set `"enabled": true` to add it |
 
+**Space skips to the next slide** without closing the display: the page posts each Space to `/api/key`, and `idle_kiosk.py` ignores input that lines up with the last reported Space. Any other key, the mouse, or a Space typed into another app still closes it.
+
 Always-on care: the stage drifts a few pixels every 3 minutes against burn-in, slides cross-fade, and the page reloads nightly at 03:30.
 
 ## How it works

@@ -10,6 +10,7 @@ Run by the LaunchAgent com.markcheli.ambient-kiosk. Logs to stdout.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -26,6 +27,7 @@ CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 PROFILE = Path.home() / "Library/Application Support/ambient-display/kiosk-chrome"
 POLL_S = 2.0
 WAKE_IDLE_S = 3.0  # idle time below this while showing = someone touched the Mac
+KEY_MATCH_S = 0.75  # last input this close to a Space the page reported = it was that Space (skip slide, stay up)
 
 
 def idle_seconds() -> float:
@@ -40,6 +42,17 @@ def server_up() -> bool:
         return True
     except Exception:
         return False
+
+
+def last_input_was_space(idle: float) -> bool:
+    """The page posts every Space press/release to the server (it skips a slide). If the Mac's most recent
+    input happened at the same moment as the last reported Space, that Space was all there was: keep showing.
+    Any other key, the mouse, or a Space typed into another app (the page never sees it) still closes the display."""
+    try:
+        last = json.loads(urllib.request.urlopen(URL + "api/key", timeout=1).read())["last"]
+    except Exception:
+        return False
+    return abs((time.time() - idle) - last) < KEY_MATCH_S
 
 
 def clear_cache() -> None:
@@ -101,7 +114,7 @@ def main() -> None:
         else:
             if proc.poll() is not None:          # window closed by hand or crashed
                 proc = None
-            elif time.time() - shown_at > 4 and idle < WAKE_IDLE_S:
+            elif time.time() - shown_at > 4 and idle < WAKE_IDLE_S and not last_input_was_space(idle):
                 hide(proc)
                 proc = None
         time.sleep(POLL_S)
