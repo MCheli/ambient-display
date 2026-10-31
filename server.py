@@ -598,7 +598,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _bad_host(self) -> bool:
+        # Refuse any other Host so a web page can't DNS-rebind its name to 127.0.0.1 and read the slide data.
+        if self.headers.get("Host", "") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
+            return False
+        self._json({"error": "bad host"}, 421)
+        return True
+
     def do_GET(self):
+        if self._bad_host():
+            return
         path = urllib.parse.urlparse(self.path).path
         if path == "/healthz":
             self.send_response(200); self.end_headers(); self.wfile.write(b"ok"); return
@@ -626,6 +635,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         global _last_key
+        if self._bad_host():
+            return
         if urllib.parse.urlparse(self.path).path == "/api/key":
             _last_key = time.time()
             return self._json({"ok": True})
