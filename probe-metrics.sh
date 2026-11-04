@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Server-stats probe for the home display's "Server" slide, run every minute by the LaunchAgent
 # com.markcheli.ambient-metrics. Queries 83rr-poweredge's Prometheus and writes one JSON file per
-# query to ~/Library/Caches/ambient-display/metrics/ for server.py (source "server") to read.
+# query to ~/Library/Caches/ambient-display/metrics/ (or $AMBIENT_METRICS_DIR, for testing) for
+# server.py (source "server") to read.
 #
 # Why curl in its own job instead of the Python server: macOS Local Network privacy refuses LAN
 # connections (prometheus.ops.markcheli.com is 192.168.1.179) from the launchd-run Homebrew Python,
@@ -11,7 +12,7 @@
 # Login: the login Keychain item "ambient-display-prometheus", a copy of 1Password
 # Agents/"PowerEdge Basic Auth" (re-copy with ./install.sh --prometheus-login after a password change).
 set -u
-dir="$HOME/Library/Caches/ambient-display/metrics"
+dir="${AMBIENT_METRICS_DIR:-$HOME/Library/Caches/ambient-display/metrics}"
 mkdir -p "$dir"
 url="https://prometheus.ops.markcheli.com/api/v1"
 item=ambient-display-prometheus
@@ -26,7 +27,7 @@ print -r -- "user = \"$cred\"" > "$cfg"   # keeps the password off the command l
 unset pass cred
 
 NET='device!~"lo|docker.*|br-.*|veth.*"'
-end=$(date +%s); start=$((end - 6 * 3600))
+end=$(date +%s); start=$((end - 3 * 3600))   # charts: last 3 h at a 60 s step, ~180 points
 typeset -A instant range
 instant=(
   cpu       '100 - (avg(irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'
@@ -46,10 +47,9 @@ instant=(
   topMem    'topk(5, sum by (name) (container_memory_usage_bytes{name!=""}))'
 )
 range=(
-  cpuSeries    '100 - (avg(irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'
-  memSeries    '(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100'
-  netInSeries  "sum(rate(node_network_receive_bytes_total{$NET}[5m]))"
-  netOutSeries "sum(rate(node_network_transmit_bytes_total{$NET}[5m]))"
+  loadSeries   '{__name__=~"node_load1|node_load5|node_load15"}'
+  netInSeries  "sum(rate(node_network_receive_bytes_total{$NET}[1m]))"
+  netOutSeries "sum(rate(node_network_transmit_bytes_total{$NET}[1m]))"
 )
 
 fail=0
@@ -62,5 +62,5 @@ fetch() {  # name endpoint query [extra curl args...]
   fi
 }
 for k in ${(k)instant}; do fetch $k query "${instant[$k]}"; done
-for k in ${(k)range}; do fetch $k query_range "${range[$k]}" --data-urlencode "start=$start" --data-urlencode "end=$end" --data-urlencode "step=300"; done
+for k in ${(k)range}; do fetch $k query_range "${range[$k]}" --data-urlencode "start=$start" --data-urlencode "end=$end" --data-urlencode "step=60"; done
 print "{\"at\": $(date +%s), \"failed\": $fail}" > "$dir/_status.json"
