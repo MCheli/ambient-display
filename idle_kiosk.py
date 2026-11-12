@@ -6,6 +6,12 @@ it never touches the everyday Chrome or the Claude extension). As soon as there 
 again it closes that window. Replaces WebViewScreenSaver, whose Homebrew cask was
 disabled on 2026-10-12 for failing Gatekeeper.
 
+While it is up it also checks that the window can really be seen. An app that comes to the
+front by itself, with no keyboard or mouse input (the Claude desktop app relaunching after
+an auto-update, a Terminal window, a browser tab opened by a script), covers the kiosk, and
+since nobody touched the Mac it would otherwise stay hidden until the next input. When the
+page reports itself hidden for a few polls in a row, the kiosk is relaunched on top.
+
 Run by the LaunchAgent com.markcheli.ambient-kiosk. Logs to stdout.
 """
 from __future__ import annotations
@@ -28,10 +34,19 @@ PROFILE = Path.home() / "Library/Application Support/ambient-display/kiosk-chrom
 POLL_S = 2.0
 WAKE_IDLE_S = 3.0  # idle time below this while showing = someone touched the Mac
 KEY_MATCH_S = 0.75  # last input this close to a Space the page reported = it was that Space (skip slide, stay up)
+DEBUG = "http://127.0.0.1:9223"  # the kiosk's local debugging port (see show())
+SETTLE_S = 10.0  # give a fresh window this long to load and come to the front before checking it
+HIDDEN_POLLS = 3  # page hidden this many polls in a row with no input = something covered it: relaunch on top
+RESHOW_BACKOFF_S = (30, 60, 120, 300, 600)  # wait before each further relaunch if it keeps getting covered
+NOT_COVERING = {"loginwindow", "ScreenSaverEngine"}  # locked screen: nothing to win back
 
 
 def idle_seconds() -> float:
-    out = subprocess.run(["/usr/sbin/ioreg", "-c", "IOHIDSystem", "-d", "4"], capture_output=True, text=True).stdout
+    try:
+        out = subprocess.run(["/usr/sbin/ioreg", "-c", "IOHIDSystem", "-d", "4"],
+                             capture_output=True, text=True, timeout=10).stdout
+    except subprocess.TimeoutExpired:
+        return 0.0  # treat as "just touched": never opens or keeps the display on a reading we couldn't take
     m = re.search(r'"HIDIdleTime" = (\d+)', out)
     return int(m.group(1)) / 1e9 if m else 0.0
 
@@ -53,6 +68,57 @@ def last_input_was_space(idle: float) -> bool:
     except Exception:
         return False
     return abs((time.time() - idle) - last) < KEY_MATCH_S
+
+
+def page_visible() -> bool | None:
+    """Ask the kiosk page itself, over Chrome's local debugging port, whether it can be seen. Chrome reports it
+    hidden when another app or Space covers the window; no page at our URL (window closed, error page) counts as
+    hidden too. None = couldn't ask (debug port not answering), so no conclusion either way."""
+    try:
+        import websocket  # websocket-client, in .venv
+
+        targets = json.loads(urllib.request.urlopen(DEBUG + "/json", timeout=2).read())
+        pages = [t for t in targets if t.get("type") == "page" and t.get("url", "").startswith(URL)]
+        if not pages:
+            return False
+        ws = websocket.create_connection(pages[0]["webSocketDebuggerUrl"], timeout=3)
+        try:
+            ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate",
+                                "params": {"expression": "document.visibilityState", "returnByValue": True}}))
+            while True:
+                r = json.loads(ws.recv())
+                if r.get("id") == 1:
+                    return r["result"]["result"].get("value") == "visible"
+        finally:
+            ws.close()
+    except Exception:
+        return None
+
+
+def front_app() -> tuple[int, str] | None:
+    """PID and name of the frontmost app, from LaunchServices (needs no Accessibility permission)."""
+    try:
+        asn = subprocess.run(["/usr/bin/lsappinfo", "front"], capture_output=True, text=True, timeout=5).stdout
+        info = subprocess.run(["/usr/bin/lsappinfo", "info", asn.strip().rstrip(":")],
+                              capture_output=True, text=True, timeout=5).stdout
+    except Exception:
+        return None
+    pid, name = re.search(r"\bpid = (\d+)", info), re.search(r'^"([^"]*)"', info)
+    return (int(pid.group(1)), name.group(1) if name else "?") if pid else None
+
+
+def kiosk_visible(pid: int) -> tuple[bool | None, str]:
+    """Can the kiosk window be seen? (answer, name of the frontmost app). The page's own visibility is the main
+    signal; if the debug port doesn't answer, fall back to whether the kiosk is the frontmost app. None = unknown,
+    including a locked screen, where relaunching wouldn't help."""
+    front = front_app()
+    name = front[1] if front else "?"
+    if name in NOT_COVERING:
+        return None, name
+    seen = page_visible()
+    if seen is None and front:
+        seen = front[0] == pid
+    return seen, name
 
 
 def clear_cache() -> None:
@@ -88,8 +154,8 @@ def show() -> subprocess.Popen:
     return p
 
 
-def hide(p: subprocess.Popen) -> None:
-    print(time.strftime("%F %T"), "input detected -> hiding display", flush=True)
+def hide(p: subprocess.Popen, why: str = "input detected") -> None:
+    print(time.strftime("%F %T"), why, "-> hiding display", flush=True)
     try:
         os.killpg(p.pid, signal.SIGTERM)
         p.wait(timeout=5)
@@ -104,19 +170,31 @@ def hide(p: subprocess.Popen) -> None:
 def main() -> None:
     proc: subprocess.Popen | None = None
     shown_at = 0.0
-    signal.signal(signal.SIGTERM, lambda *_: (proc and hide(proc), sys.exit(0)))
+    hidden_polls = 0   # consecutive polls the page has reported itself hidden
+    reshows = 0        # relaunches because it was covered, since the last real input
+    next_reshow = 0.0  # no further relaunch before this time (backoff, in case something keeps covering it)
+    signal.signal(signal.SIGTERM, lambda *_: (proc and hide(proc, "stopping"), sys.exit(0)))
     print(time.strftime("%F %T"), f"watching idle (threshold {IDLE_MINUTES} min)", flush=True)
+    kill_strays()  # a kiosk left by an earlier run of this watcher is one nobody is watching
     while True:
         idle = idle_seconds()
         if proc is None:
             if idle >= IDLE_MINUTES * 60 and server_up():
-                proc, shown_at = show(), time.time()
+                proc, shown_at, hidden_polls = show(), time.time(), 0
         else:
             if proc.poll() is not None:          # window closed by hand or crashed
                 proc = None
             elif time.time() - shown_at > 4 and idle < WAKE_IDLE_S and not last_input_was_space(idle):
                 hide(proc)
-                proc = None
+                proc, reshows, next_reshow = None, 0, 0.0
+            elif time.time() - shown_at > SETTLE_S:
+                seen, front = kiosk_visible(proc.pid)
+                hidden_polls = hidden_polls + 1 if seen is False else 0
+                if hidden_polls >= HIDDEN_POLLS and time.time() >= next_reshow and server_up():
+                    hide(proc, f"display covered by {front} without any input")
+                    proc, shown_at, hidden_polls = show(), time.time(), 0
+                    next_reshow = time.time() + RESHOW_BACKOFF_S[min(reshows, len(RESHOW_BACKOFF_S) - 1)]
+                    reshows += 1
         time.sleep(POLL_S)
 
 
