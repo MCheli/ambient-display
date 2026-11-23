@@ -28,6 +28,7 @@ import server  # noqa: E402
 
 CONFIG = {"slides": [
     {"id": "calendar", "type": "calendar", "title": "Calendar", "source": "calendar", "enabled": True},
+    {"id": "tasks", "type": "tasks", "title": "To do", "source": "tasks", "enabled": True, "private": True},
     {"id": "money", "type": "money", "title": "Spending", "source": "money", "enabled": True, "private": True},
     {"id": "status", "type": "status", "title": "Home", "source": "status", "enabled": False},
 ]}
@@ -48,6 +49,7 @@ class Server(unittest.TestCase):
         cls.patches = [
             mock.patch.object(server, "load_config", lambda: json.loads(json.dumps(CONFIG))),
             mock.patch.dict(server.SOURCES, {"money": (lambda o: {"spent": 123}, 60),
+                                             "tasks": (lambda o: {"personal": [{"title": "Call the dentist"}]}, 60),
                                              "calendar": (lambda o: {"days": []}, 60)}),
         ]
         for p in cls.patches:
@@ -69,24 +71,40 @@ class Server(unittest.TestCase):
         return [s["id"] for s in get("/api/config")[1]["slides"]]
 
     def test_privacy_off_shows_everything(self):
-        self.assertEqual(self.ids(), ["calendar", "money", "status"])
+        self.assertEqual(self.ids(), ["calendar", "tasks", "money", "status"])
         self.assertEqual(get("/api/slide/money"), (200, mock.ANY))
         self.assertEqual(get("/api/slide/money")[1]["data"], {"spent": 123})
+        self.assertEqual(get("/api/slide/tasks")[1]["data"], {"personal": [{"title": "Call the dentist"}]})
 
     def test_privacy_on_hides_private_slides(self):
         st.set_privacy(True)
         self.assertEqual(self.ids(), ["calendar", "status"])
         self.assertTrue(get("/api/config")[1]["_privacy"])
-        code, body = get("/api/slide/money")
-        self.assertEqual(code, 403)
-        self.assertNotIn("data", body)
+        for private in ("money", "tasks"):
+            code, body = get(f"/api/slide/{private}")
+            self.assertEqual(code, 403, private)
+            self.assertNotIn("data", body)
         self.assertEqual(get("/api/slide/calendar")[0], 200)
 
     def test_privacy_takes_effect_without_restart(self):
         st.set_privacy(True)
         self.assertNotIn("money", self.ids())
+        self.assertNotIn("tasks", self.ids())
         st.set_privacy(False)
         self.assertIn("money", self.ids())
+        self.assertIn("tasks", self.ids())
+
+    def test_shipped_config_marks_todo_and_spending_private(self):
+        """The real config/slides.json: the To do and Spending slides are the ones privacy mode hides."""
+        cfg = json.loads(server.CONFIG.read_text())
+        self.assertEqual({s["id"] for s in cfg["slides"] if st.is_private(s)}, {"tasks", "money"})
+        st.set_privacy(True)
+        shown = [s["id"] for s in server.screen_config(cfg)["slides"]]
+        self.assertNotIn("tasks", shown)
+        self.assertNotIn("money", shown)
+        self.assertIn("calendar", shown)
+        st.set_privacy(False)
+        self.assertIn("tasks", [s["id"] for s in server.screen_config(cfg)["slides"]])
 
     def test_status(self):
         st.set_privacy(True)
@@ -98,7 +116,7 @@ class Server(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(s["version"], st.version())
         self.assertTrue(s["privacy"])
-        self.assertEqual(s["slides"], {"enabled": 2, "private": ["Spending"]})
+        self.assertEqual(s["slides"], {"enabled": 3, "private": ["To do", "Spending"]})
         self.assertEqual(s["showing"]["id"], "calendar")
         self.assertTrue(s["kiosk"]["showing"])
         self.assertTrue(s["kiosk"]["alive"])

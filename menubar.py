@@ -7,7 +7,7 @@
     Slides: 8 in rotation
     ----
     Start display now          leaves a request the idle watcher picks up within 2 s
-    Privacy mode               hides slides marked "private" (Spending) from the slideshow
+    Privacy mode               hides slides marked "private" (To do, Spending) from the slideshow
     ----
     Open slideshow preview / Open logs
 
