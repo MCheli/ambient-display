@@ -4,6 +4,7 @@
 #   com.markcheli.ambient-kiosk    opens the page full-screen after 2 idle minutes
 #   com.markcheli.ambient-probe    every 15 min: ssh homelab probe for the status slide
 #   com.markcheli.ambient-metrics  every minute: Prometheus queries for the server slide
+#   com.markcheli.ambient-menubar  menu bar icon: status, version, start now, privacy mode
 # Re-runnable. Uninstall with:  ./install.sh --uninstall
 # Copy the Prometheus login from 1Password (Agents/PowerEdge Basic Auth) into the login Keychain,
 # where probe-metrics.sh reads it:  ./install.sh --prometheus-login
@@ -18,7 +19,7 @@ if [[ "$1" == "--prometheus-login" ]]; then
 fi
 UID_=$(id -u)
 mkdir -p ~/Library/Logs/ambient-display ~/Library/LaunchAgents
-for name in ambient-display ambient-kiosk ambient-probe ambient-metrics; do
+for name in ambient-display ambient-kiosk ambient-probe ambient-metrics ambient-menubar; do
   label="com.markcheli.$name"
   launchctl bootout "gui/$UID_/$label" 2>/dev/null || true
   # bootout is asynchronous; bootstrapping before it finishes fails with "5: Input/output error"

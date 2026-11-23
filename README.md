@@ -30,6 +30,17 @@ A slideshow. Slides, their order and timing live in `config/slides.json`; edits 
 
 **It wins the screen back.** An app that comes to the front on its own, with no keyboard or mouse input (the Claude desktop app relaunching after an auto-update, a Terminal window, a tab a script opens), would otherwise cover the display until somebody touched the Mac. While it's up, `idle_kiosk.py` asks the page over the debugging port whether it's visible (falling back to "is the kiosk the frontmost app?" if the port doesn't answer). After 3 polls in a row hidden, it relaunches the kiosk on top and logs `display covered by <app> without any input`. If the display keeps getting covered, it waits 30 s, 1, 2, 5, then 10 min between relaunches until the next real input. A locked screen doesn't count as covered.
 
+## Menu bar icon and privacy mode
+
+`menubar.py` puts a small monitor icon in the Mac's menu bar (outline when idle, filled while the display is up, crossed out when the server or the idle watcher isn't running). Its menu shows the version (`VERSION` plus the git commit the checkout is on), how long the server has been up, whether the display is on screen and which slide it's showing, when it was last shown and how many slides are in rotation. Two controls:
+
+- **Start display now** opens the display without waiting for the idle timer. Like the idle start, the next keyboard or mouse input closes it (after a 4 s grace, so the click itself doesn't).
+- **Privacy mode** leaves every slide marked `"private": true` in `config/slides.json` (today: Spending) out of the slideshow. The server drops it from `/api/config`, refuses its data and stops fetching it, and a slide already on screen is replaced within about 5 s. The setting survives restarts. Mark another slide private to hide it too.
+
+The three processes share a little state as files in `~/Library/Application Support/ambient-display/` (`state.json` for privacy mode, `kiosk.json` for what the idle watcher is doing, `show-now` for a start request), so each keeps working when another is down; see `ambient_state.py`. The menu reads the server's `GET /api/status`. Icons are drawn by `menubar/make_icons.py`.
+
+Bump `VERSION` when a change is worth noticing on the menu.
+
 Always-on care: the stage drifts a few pixels every 3 minutes against burn-in, slides cross-fade, and the page reloads nightly at 03:30.
 
 ## How it works
@@ -79,10 +90,10 @@ Secrets come from the read-only 1Password service account (token in the login Ke
 cd ~/repos/ambient-display && .venv/bin/python server.py        # foreground
 open http://127.0.0.1:8765/                                      # preview
 open "http://127.0.0.1:8765/?slide=3"                           # preview a rotating slide
-.venv/bin/python -m unittest discover -s tests                   # idle watcher tests (fake clock, nothing opens)
+.venv/bin/python -m unittest discover -s tests                   # idle watcher (fake clock, nothing opens), privacy and status
 ```
 
-As login items: `./install.sh` loads `launchd/com.markcheli.ambient-display.plist` (server), `launchd/com.markcheli.ambient-kiosk.plist` (idle watcher) `launchd/com.markcheli.ambient-probe.plist` (homelab probe, every 15 min) and `launchd/com.markcheli.ambient-metrics.plist` (Prometheus, every minute), logs in `~/Library/Logs/ambient-display/`. `./install.sh --uninstall` removes them. Change the idle delay with `AMBIENT_IDLE_MINUTES` in the kiosk plist.
+As login items: `./install.sh` loads `launchd/com.markcheli.ambient-display.plist` (server), `launchd/com.markcheli.ambient-kiosk.plist` (idle watcher), `launchd/com.markcheli.ambient-menubar.plist` (menu bar icon), `launchd/com.markcheli.ambient-probe.plist` (homelab probe, every 15 min) and `launchd/com.markcheli.ambient-metrics.plist` (Prometheus, every minute), logs in `~/Library/Logs/ambient-display/`. `./install.sh --uninstall` removes them. Change the idle delay with `AMBIENT_IDLE_MINUTES` in the kiosk plist.
 
 ## Going live on the personal calendar
 

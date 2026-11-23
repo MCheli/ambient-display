@@ -1,0 +1,93 @@
+"""Small shared state for the home display's three processes: the data server, the idle watcher and the menu bar app.
+
+Everything lives as plain files in ~/Library/Application Support/ambient-display/ (AMBIENT_STATE_DIR overrides it,
+for tests), so each process works without the others and nothing new listens on a port:
+
+    state.json   {"privacy": bool}   written by the menu bar, read by the server on every use (privacy mode)
+    kiosk.json   what the idle watcher is doing (showing or not, since when, last reason), plus a heartbeat
+    show-now     a start request from the menu bar; the idle watcher consumes it and opens the display early
+
+The version is the VERSION file plus the git commit the checkout is on, read once when a process starts.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+STATE_DIR = Path(os.environ.get("AMBIENT_STATE_DIR") or Path.home() / "Library/Application Support/ambient-display")
+STATE = STATE_DIR / "state.json"
+KIOSK = STATE_DIR / "kiosk.json"
+SHOW_NOW = STATE_DIR / "show-now"
+SHOW_NOW_MAX_AGE_S = 30  # a start request older than this is stale (e.g. made while the watcher was down): ignored
+KIOSK_STALE_S = 90       # the watcher writes kiosk.json at least every 30 s; older than this = watcher not running
+
+
+def read_json(path: Path) -> dict:
+    try:
+        d = json.loads(path.read_text())
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def write_json(path: Path, obj: dict) -> None:
+    """Atomic write (temp file + rename), so a reader never sees half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(obj, indent=1))
+    os.replace(tmp, path)
+
+
+# --------------------------------------------------------------- privacy ----
+def privacy_on() -> bool:
+    return bool(read_json(STATE).get("privacy", False))
+
+
+def set_privacy(on: bool) -> None:
+    write_json(STATE, {**read_json(STATE), "privacy": bool(on), "privacy_changed": time.time()})
+
+
+def is_private(slide: dict) -> bool:
+    """Slides marked "private": true in config/slides.json are left out of the slideshow while privacy mode is on."""
+    return bool(slide.get("private"))
+
+
+# ------------------------------------------------------------- start now ----
+def request_show() -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    SHOW_NOW.write_text(str(time.time()))
+
+
+def take_show_request(now: float | None = None) -> bool:
+    """True if the menu bar asked for the display to start (and the request is fresh). Consumes the request."""
+    try:
+        made = SHOW_NOW.stat().st_mtime
+    except FileNotFoundError:
+        return False
+    try:
+        SHOW_NOW.unlink()
+    except FileNotFoundError:
+        return False  # another reader got it first
+    return ((now if now is not None else time.time()) - made) <= SHOW_NOW_MAX_AGE_S
+
+
+# --------------------------------------------------------------- version ----
+def version() -> str:
+    try:
+        return (ROOT / "VERSION").read_text().strip() or "?"
+    except Exception:
+        return "?"
+
+
+def commit() -> str:
+    """Short git commit of the checkout, or "unknown". /usr/bin/git because launchd gives these processes no PATH."""
+    try:
+        out = subprocess.run(["/usr/bin/git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
+                             capture_output=True, text=True, timeout=5)
+        return out.stdout.strip() or "unknown"
+    except Exception:
+        return "unknown"

@@ -12,6 +12,9 @@ an auto-update, a Terminal window, a browser tab opened by a script), covers the
 since nobody touched the Mac it would otherwise stay hidden until the next input. When the
 page reports itself hidden for a few polls in a row, the kiosk is relaunched on top.
 
+The menu bar app (menubar.py) can start the display early: it leaves a request file (ambient_state.SHOW_NOW) that
+this loop picks up within a poll. What the watcher is doing goes to ambient_state.KIOSK for the menu bar to show.
+
 Run by the LaunchAgent com.markcheli.ambient-kiosk. Logs to stdout.
 """
 from __future__ import annotations
@@ -27,6 +30,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+import ambient_state as st
+
 IDLE_MINUTES = float(os.environ.get("AMBIENT_IDLE_MINUTES", "5"))
 URL = os.environ.get("AMBIENT_URL", "http://127.0.0.1:8765/")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -39,6 +44,7 @@ SETTLE_S = 10.0  # give a fresh window this long to load and come to the front b
 HIDDEN_POLLS = 3  # page hidden this many polls in a row with no input = something covered it: relaunch on top
 RESHOW_BACKOFF_S = (30, 60, 120, 300, 600)  # wait before each further relaunch if it keeps getting covered
 NOT_COVERING = {"loginwindow", "ScreenSaverEngine"}  # locked screen: nothing to win back
+HEARTBEAT_S = 30.0  # rewrite the status file at least this often, so the menu bar can tell the watcher is alive
 
 
 def idle_seconds() -> float:
@@ -135,7 +141,7 @@ def kill_strays() -> None:
     subprocess.run(["/usr/bin/pkill", "-9", "-f", "ambient-display/kiosk-chrome"], capture_output=True)
 
 
-def show() -> subprocess.Popen:
+def show(why: str | None = None) -> subprocess.Popen:
     PROFILE.mkdir(parents=True, exist_ok=True)
     kill_strays()
     clear_cache()
@@ -144,7 +150,7 @@ def show() -> subprocess.Popen:
             "--disable-features=Translate,MediaRouter", "--autoplay-policy=no-user-gesture-required",
             "--hide-crash-restore-bubble", "--disk-cache-size=1",
             "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9223"]  # local only; lets us inspect what the kiosk shows
-    print(time.strftime("%F %T"), "idle", f"{idle_seconds():.0f}s", "-> showing display", flush=True)
+    print(time.strftime("%F %T"), why or f"idle {idle_seconds():.0f}s", "-> showing display", flush=True)
     p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     # Hold a "prevent display sleep" assertion for as long as the kiosk window lives. macOS will not
     # start its own screen saver (and screen lock) on top of the display while this is held.
@@ -167,36 +173,74 @@ def hide(p: subprocess.Popen, why: str = "input detected") -> None:
     kill_strays()
 
 
+_status: dict = {}
+
+
+def report(**changes) -> None:
+    """Record what the watcher is doing in the status file the menu bar reads. Never lets a write error stop the loop."""
+    _status.update(changes, heartbeat=time.time())
+    try:
+        st.write_json(st.KIOSK, _status)
+    except Exception:
+        pass
+
+
 def main() -> None:
     proc: subprocess.Popen | None = None
     shown_at = 0.0
     hidden_polls = 0   # consecutive polls the page has reported itself hidden
     reshows = 0        # relaunches because it was covered, since the last real input
     next_reshow = 0.0  # no further relaunch before this time (backoff, in case something keeps covering it)
-    signal.signal(signal.SIGTERM, lambda *_: (proc and hide(proc, "stopping"), sys.exit(0)))
+    last_report = 0.0
+    signal.signal(signal.SIGTERM, lambda *_: (proc and hide(proc, "stopping"), report(showing=False), sys.exit(0)))
     print(time.strftime("%F %T"), f"watching idle (threshold {IDLE_MINUTES} min)", flush=True)
     kill_strays()  # a kiosk left by an earlier run of this watcher is one nobody is watching
+    st.take_show_request()  # a start request left from before this run is stale
+    report(pid=os.getpid(), started=time.time(), idle_minutes=IDLE_MINUTES, version=st.version(), showing=False)
+
+    def opened(why: str) -> None:
+        nonlocal shown_at, hidden_polls, last_report
+        shown_at, hidden_polls, last_report = time.time(), 0, time.time()
+        report(showing=True, since=shown_at, why=why, last_shown=shown_at)
+
+    def closed(why: str) -> None:
+        nonlocal last_report
+        last_report = time.time()
+        report(showing=False, since=time.time(), why=why, last_hidden=time.time())
+
     while True:
         idle = idle_seconds()
         if proc is None:
-            if idle >= IDLE_MINUTES * 60 and server_up():
-                proc, shown_at, hidden_polls = show(), time.time(), 0
+            asked = st.take_show_request()
+            if (asked or idle >= IDLE_MINUTES * 60) and server_up():
+                why = "start requested from the menu bar" if asked else f"idle {idle:.0f}s"
+                proc = show(why)
+                opened("started from the menu bar" if asked else "Mac idle")
+            elif asked:
+                print(time.strftime("%F %T"), "start requested but the server isn't answering", flush=True)
+                closed("start requested but the server isn't answering")
         else:
+            st.take_show_request()               # already showing: nothing to start
             if proc.poll() is not None:          # window closed by hand or crashed
                 proc = None
+                closed("window closed")
             elif time.time() - shown_at > 4 and idle < WAKE_IDLE_S and not last_input_was_space(idle):
                 hide(proc)
                 proc, reshows, next_reshow = None, 0, 0.0
+                closed("input detected")
             elif time.time() - shown_at > SETTLE_S:
                 seen, front = kiosk_visible(proc.pid)
                 hidden_polls = hidden_polls + 1 if seen is False else 0
                 if hidden_polls >= HIDDEN_POLLS and time.time() >= next_reshow and server_up():
                     hide(proc, f"display covered by {front} without any input")
-                    proc, shown_at, hidden_polls = show(), time.time(), 0
+                    proc = show(f"relaunch after cover by {front}")
+                    opened(f"relaunched: covered by {front}")
                     next_reshow = time.time() + RESHOW_BACKOFF_S[min(reshows, len(RESHOW_BACKOFF_S) - 1)]
                     reshows += 1
+        if time.time() - last_report >= HEARTBEAT_S:
+            last_report = time.time()
+            report()
         time.sleep(POLL_S)
-
 
 if __name__ == "__main__":
     main()

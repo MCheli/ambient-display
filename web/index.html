@@ -63,11 +63,13 @@ async function loadConfig() {
       // A new version of the page or server shipped: reload so the screen never runs stale code.
       if (pageBuild && c._build && c._build !== pageBuild) { location.reload(); return config; }
       pageBuild = pageBuild || c._build; config = c;
+      // The slide on screen was just taken out (privacy mode turned on, or disabled in slides.json): move on now.
+      if (current && !pin && !busy && !enabled().some(s => s.id === current.slide.id)) next();
     }
   } catch (e) { /* keep the previous config */ }
   return config;
 }
-setInterval(loadConfig, 60e3);
+setInterval(loadConfig, 5e3);   // often, so privacy mode takes the spending slide off the screen within seconds
 const enabled = () => (config?.slides || []).filter(s => pin ? s.id === pin : s.enabled !== false);
 
 async function build(slide) {
@@ -121,6 +123,8 @@ async function advance() {
   built.layer.classList.add("on");
   pips(list, slide);
   current.tick?.();
+  // Tell the server what's on screen, for the menu bar.
+  fetch("/api/showing", { method: "POST", body: JSON.stringify({ id: slide.id, title: slide.title || slide.id }) }).catch(() => {});
   timer = setTimeout(next, (slide.seconds || config.defaultSeconds || 30) * 1000);
 }
 

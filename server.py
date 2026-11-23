@@ -4,7 +4,12 @@ Serves web/ on http://127.0.0.1:8765/ plus:
   GET /api/config          the slideshow definition (config/slides.json)
   GET /api/slide/<id>      data for one slide, from the source the slide names
   GET /healthz
+  GET /api/status          version, uptime, privacy mode, the slide on screen, the idle watcher's state (menu bar)
   POST /api/key            the page saw Space (skip slide); GET returns when, for idle_kiosk.py
+  POST /api/showing        the page reports the slide it just put on screen
+
+Privacy mode (ambient_state.privacy_on(), toggled from the menu bar) leaves slides marked "private": true out of
+/api/config, refuses their data and stops warming them, so nothing from them reaches the screen while it's on.
 
 Data sources live in SOURCES below. Each is a function (options) -> dict that may be
 slow; results are cached per (source, options) for the source's TTL, and a background
@@ -33,6 +38,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+import ambient_state as st
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -67,6 +74,8 @@ _secrets: dict[str, str | None] = {}
 _cache: dict[str, tuple[float, dict]] = {}
 _cache_lock = threading.Lock()
 _last_key = 0.0   # time.time() of the last Space press/release the kiosk page reported
+_showing: dict = {}  # the slide the page last reported on screen: {"id", "title", "at"}
+VERSION, COMMIT = st.version(), st.commit()
 
 
 # ---------------------------------------------------------------- helpers ----
@@ -128,6 +137,30 @@ def build_id() -> str:
     """Changes whenever the server restarts or any file under web/ changes; the page reloads itself on change."""
     newest = max((p.stat().st_mtime for p in WEB.rglob("*") if p.is_file()), default=0)
     return f"{STARTED}-{int(newest)}"
+
+
+def screen_config(cfg: dict | None = None) -> dict:
+    """The slideshow as the screen may show it right now: private slides are left out while privacy mode is on."""
+    cfg = cfg if cfg is not None else load_config()
+    if not st.privacy_on():
+        return {**cfg, "_privacy": False}
+    return {**cfg, "_privacy": True, "slides": [s for s in cfg.get("slides", []) if not st.is_private(s)]}
+
+
+def status() -> dict:
+    """Everything the menu bar shows. Reads only local state: never waits on a data source."""
+    cfg = load_config()
+    slides = cfg.get("slides", [])
+    on = [s for s in slides if s.get("enabled", True)]
+    kiosk = st.read_json(st.KIOSK)
+    if kiosk:
+        kiosk["alive"] = time.time() - kiosk.get("heartbeat", 0) < st.KIOSK_STALE_S
+    return {
+        "version": VERSION, "commit": COMMIT, "started": int(STARTED), "uptime": int(time.time() - int(STARTED)),
+        "privacy": st.privacy_on(),
+        "slides": {"enabled": len(on), "private": [s.get("title") or s["id"] for s in on if st.is_private(s)]},
+        "showing": _showing, "kiosk": kiosk,
+    }
 
 
 # ---------------------------------------------------------------- sources ----
@@ -576,7 +609,12 @@ def warmer() -> None:
     """Keep every enabled slide's data fresh so slide changes never wait on a network call."""
     while True:
         try:
-            for s in load_config().get("slides", []):
+            if st.privacy_on():
+                drop = {s.get("source") for s in load_config().get("slides", []) if st.is_private(s)}
+                with _cache_lock:
+                    for key in [k for k in _cache if any(k.startswith(str(n) + "{") for n in drop)]:
+                        del _cache[key]
+            for s in screen_config().get("slides", []):
                 if s.get("enabled", True):
                     try:
                         slide_data(s)
@@ -615,9 +653,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_response(200); self.end_headers(); self.wfile.write(b"ok"); return
         if path == "/api/key":
             return self._json({"last": _last_key})
+        if path == "/api/status":
+            try:
+                return self._json(status())
+            except Exception as e:
+                return self._json({"error": f"status: {type(e).__name__}"}, 500)
         if path == "/api/config":
             try:
-                return self._json({**load_config(), "_build": build_id()})
+                return self._json({**screen_config(), "_build": build_id()})
             except Exception as e:
                 return self._json({"error": f"config: {e}"}, 500)
         m = re.fullmatch(r"/api/slide/([\w-]+)", path)
@@ -626,6 +669,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 slide = next(s for s in load_config()["slides"] if s["id"] == m.group(1))
             except StopIteration:
                 return self._json({"error": "no such slide"}, 404)
+            if st.is_private(slide) and st.privacy_on():
+                return self._json({"error": "hidden in privacy mode"}, 403)
             try:
                 return self._json({"generated": now().isoformat(timespec="seconds"), "data": slide_data(slide)})
             except Exception as e:
@@ -639,8 +684,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         global _last_key
         if self._bad_host():
             return
-        if urllib.parse.urlparse(self.path).path == "/api/key":
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/api/key":
             _last_key = time.time()
+            return self._json({"ok": True})
+        if path == "/api/showing":
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)) or b"{}")
+                _showing.clear()
+                _showing.update(id=str(body.get("id", ""))[:64], title=str(body.get("title", ""))[:80], at=time.time())
+            except Exception:
+                return self._json({"error": "bad body"}, 400)
             return self._json({"ok": True})
         return self._json({"error": "not found"}, 404)
 
@@ -661,7 +715,7 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     threading.Thread(target=warmer, daemon=True).start()
-    log.info("serving %s on http://%s:%d/", WEB, HOST, PORT)
+    log.info("ambient-display %s (%s) serving %s on http://%s:%d/", VERSION, COMMIT, WEB, HOST, PORT)
     Server((HOST, PORT), Handler).serve_forever()
 
 
