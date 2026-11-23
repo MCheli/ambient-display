@@ -497,7 +497,7 @@ def src_ha_timeline(opts: dict) -> dict:
     return {"start": t0, "end": t1, "groups": out_groups, "nights": nights}
 
 
-METRICS = Path.home() / "Library/Caches/ambient-display/metrics"
+METRICS = Path(os.environ.get("AMBIENT_METRICS_DIR") or Path.home() / "Library/Caches/ambient-display/metrics")
 DISK_LABELS = {"/": "System", "/data": "Data", "/storage": "Storage", "/mnt/nas": "NAS"}
 
 
@@ -534,7 +534,9 @@ def src_server(opts: dict) -> dict:
         "disks": disks,
         "topCpu": [{"name": r["metric"].get("name"), "value": round(float(r["value"][1]), 1)} for r in res("topCpu")],
         "topMem": [{"name": r["metric"].get("name"), "value": float(r["value"][1])} for r in res("topMem")],
-        "series": {k: series(k + "Series") for k in ("cpu", "mem", "netIn", "netOut")},
+        "series": {"netIn": series("netInSeries"), "netOut": series("netOutSeries"),
+                   **{r["metric"]["__name__"].removeprefix("node_"): [[int(t), round(float(v), 2)] for t, v in r["values"]]
+                      for r in res("loadSeries")}},   # load1, load5, load15
     }
 
 

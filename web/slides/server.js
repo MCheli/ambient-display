@@ -1,7 +1,8 @@
 // Server slide: 83rr-poweredge at a glance, a calmer take on the Grafana "Infrastructure Overview" board.
-// Four headline numbers, CPU and memory over the last 6 hours (both %, one axis), network, disks, and the
-// busiest containers. Data: source "server" (Prometheus results written every minute by probe-metrics.sh).
-import { esc, headerHtml, tickHeader, lineChart } from "../lib.js";
+// Four headline numbers, the 1/5/15-minute load average over the last 3 hours (like Grafana's "System Load"
+// panel; auto-scaled, never below 0-2), network over the same window, disks, and the busiest containers.
+// Data: source "server" (Prometheus results written every minute by probe-metrics.sh, 60 s step).
+import { esc, headerHtml, tickHeader, lineChart, niceTicks } from "../lib.js";
 
 const CSS = `
 .sv-slide { height: 100%; display: flex; flex-direction: column; }
@@ -16,7 +17,7 @@ const CSS = `
 .sv-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.15fr 1fr 1fr; grid-template-rows: 1.25fr 1fr; gap: 2.2vh 1.6vw; }
 .sv-grid svg { width: 100%; flex: 1; min-height: 0; display: block; }
 .sv-key { display: flex; gap: 1.2vw; font-size: 1.7vh; color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 400; }
-.sv-key span { display: inline-flex; align-items: center; gap: .4vw; }
+.sv-key span { display: inline-flex; align-items: center; gap: .4vw; white-space: nowrap; }
 .sv-key i { width: 1.8vh; height: .5vh; border-radius: .25vh; display: inline-block; }
 .sv-row { margin-bottom: 1.5vh; }
 .sv-row .top { display: flex; justify-content: space-between; align-items: baseline; font-size: 2.2vh; margin-bottom: .55vh; }
@@ -31,7 +32,13 @@ const bytes = (v, d = 0) => { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0
 const rate = v => v == null ? "—" : bytes(v * 8, 0).replace("B", "b") + "/s";      // bits per second, like the router
 const pctColor = v => v >= 90 ? "var(--bad)" : v >= 75 ? "var(--warn)" : "var(--s1)";
 const uptimeText = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600); return d ? `${d} day${d === 1 ? "" : "s"}` : `${h} h`; };
-const fmtHour = t => { const d = new Date(t * 1000), h = d.getHours(); return h === 0 ? "12 AM" : h === 12 ? "Noon" : `${(h + 11) % 12 + 1} ${h < 12 ? "AM" : "PM"}`; };
+// Load-average lines, loudest first: the 1-minute line carries the chart, 5 and 15 are quieter context.
+const LOAD = [
+  { key: "load1", label: "1 min", color: "var(--s1)", width: 4 },
+  { key: "load5", label: "5 min", color: "var(--s7)", width: 3, dash: "14 5" },
+  { key: "load15", label: "15 min", color: "var(--s4)", width: 2.5, dash: "5 5" },
+];
+const fmtHour =t => { const d = new Date(t * 1000), h = d.getHours(); return h === 0 ? "12 AM" : h === 12 ? "Noon" : `${(h + 11) % 12 + 1} ${h < 12 ? "AM" : "PM"}`; };
 
 export async function render(el, d, slide) {
   if (!document.getElementById("css-sv")) document.head.insertAdjacentHTML("beforeend", `<style id="css-sv">${CSS}</style>`);
@@ -52,7 +59,7 @@ export async function render(el, d, slide) {
       ${tile("Network", `${rate(d.netIn).split(" ")[0]}<small>${rate(d.netIn).split(" ")[1]} in</small>`, `${rate(d.netOut)} out`)}
     </div>
     <div class="sv-grid">
-      <div class="card" style="grid-row: 1 / 3"><h3>Last 6 hours <span class="sv-key"><span><i style="background:var(--s1)"></i>CPU</span><span><i style="background:var(--s2)"></i>Memory</span></span></h3><svg class="sv-load"></svg>
+      <div class="card" style="grid-row: 1 / 3"><h3>Load · last 3 hours <span class="sv-key">${LOAD.map(l => `<span><i style="background:${l.color};height:${l.width / 6}vh"></i>${l.label}</span>`).join("")}</span></h3><svg class="sv-load"></svg>
         <h3 style="margin-top:2vh">Network <span class="sv-key"><span><i style="background:var(--s3)"></i>In</span><span><i style="background:var(--s7)"></i>Out</span></span></h3><svg class="sv-net"></svg></div>
       <div class="card"><h3>Disks</h3>
         ${d.disks.map(k => `<div class="sv-row"><div class="top"><span>${esc(k.label)}<small>${bytes(k.sizeBytes)}</small></span><span>${Math.round(k.usedPct)}%</span></div>
@@ -67,21 +74,18 @@ export async function render(el, d, slide) {
     </div></div>`;
   tickHeader(el);
 
-  const s = d.series, t0 = s.cpu[0]?.[0] ?? Date.now() / 1000 - 21600, t1 = s.cpu.at(-1)?.[0] ?? Date.now() / 1000;
+  const s = d.series, t0 = s.load1?.[0]?.[0] ?? Date.now() / 1000 - 10800, t1 = s.load1?.at(-1)?.[0] ?? Date.now() / 1000;
   const xTicks = [];
   const h = new Date(t0 * 1000); h.setMinutes(0, 0, 0); h.setHours(h.getHours() + 1);
-  while (h.getHours() % 2) h.setHours(h.getHours() + 1);
-  for (let t = h.getTime() / 1000; t <= t1 - 900; t += 7200) xTicks.push([t, fmtHour(t)]);
-  lineChart(el.querySelector(".sv-load"), [
-    { points: s.mem, color: "var(--s2)", width: 3 },
-    { points: s.cpu, color: "var(--s1)", width: 3 },
-  ], { xMin: t0, xMax: t1, yMax: 100, yTicks: [0, 25, 50, 75, 100], yFmt: v => v + "%", xTicks, pad: { l: 104 } });
-  const netMax = Math.max(1, ...s.netIn.map(p => p[1]), ...s.netOut.map(p => p[1])) * 8;
-  const step = [1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9].find(v => v * 4 >= netMax) || 1e9;
-  const bitsTicks = [0, step, 2 * step, 3 * step, 4 * step].filter(v => v <= Math.max(step, netMax * 1.05) + step);
+  for (let t = h.getTime() / 1000; t <= t1 - 600; t += 3600) xTicks.push([t, fmtHour(t)]);
+  // Floor of 2 so idle noise stays small but a load of ~1 still visibly moves; 56 cores means even 20 is calm.
+  const ly = niceTicks(Math.max(2, ...LOAD.flatMap(l => (s[l.key] || []).map(p => p[1]))));
+  lineChart(el.querySelector(".sv-load"), [...LOAD].reverse().map(l => ({ points: s[l.key] || [], color: l.color, width: l.width, dash: l.dash, dot: !l.dash })),
+    { xMin: t0, xMax: t1, yMax: ly.top, yTicks: ly.ticks, yFmt: v => v % 1 ? v.toFixed(1) : v, xTicks, pad: { l: 104 } });
+  const ny = niceTicks(Math.max(1000, ...s.netIn.map(p => p[1] * 8), ...s.netOut.map(p => p[1] * 8)));
   lineChart(el.querySelector(".sv-net"), [
     { points: s.netIn.map(([t, v]) => [t, v * 8]), color: "var(--s3)", width: 3 },
     { points: s.netOut.map(([t, v]) => [t, v * 8]), color: "var(--s7)", width: 3 },
-  ], { xMin: t0, xMax: t1, yMax: bitsTicks.at(-1), yTicks: bitsTicks, yFmt: v => v ? bytes(v).replace("B", "b") + "/s" : "0", xTicks, pad: { l: 104 } });
+  ], { xMin: t0, xMax: t1, yMax: ny.top, yTicks: ny.ticks, yFmt: v => v ? bytes(v, 1).replace(".0 ", " ").replace("B", "b") + "/s" : "0", xTicks, pad: { l: 104 } });
   return { tick: () => tickHeader(el) };
 }

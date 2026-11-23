@@ -23,7 +23,7 @@ A slideshow. Slides, their order and timing live in `config/slides.json`; edits 
 | `onthisday` | `onthisday` | `onthisday` | One of Wikipedia's curated "On this day" events for today, a different one each time round: year, how many years ago, the event, its article's summary and picture |
 | `presence` | `ha-timeline` | `ha_timeline` | 12 h timeline of the 3 door locks, 5 motion sensors and 6 room-occupancy sensors (same set as HA's Monitoring → History view), night shaded, current state and activity count per row |
 | `money` | `money` | `money` | Tallied: this month's running spending total against last month's, and last week's recap (spent vs 4-week average, top categories, largest purchases). Spending only: net worth and income are dropped server-side |
-| `server` | `server` | `server` | 83rr-poweredge from Prometheus: CPU, memory, containers, network, 6 h CPU/memory and network charts, disks, busiest containers (a calmer take on Grafana's Infrastructure Overview) |
+| `server` | `server` | `server` | 83rr-poweredge from Prometheus: CPU, memory, containers, network, 3 h load average (1/5/15 min) and network charts at 1-minute resolution, disks, busiest containers (a calmer take on Grafana's Infrastructure Overview) |
 | `status` | `status` | `status` | Home Assistant tiles and homelab health. **Disabled**; set `"enabled": true` to add it |
 
 **Space skips to the next slide** without closing the display: the page posts each Space to `/api/key`, and `idle_kiosk.py` ignores input that lines up with the last reported Space. Any other key, the mouse, or a Space typed into another app still closes it.
