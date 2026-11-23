@@ -1,5 +1,5 @@
 {
-  "_about": "The home display's slideshow. Slides play in this order; set enabled false to skip one. 'type' picks web/slides/<type>.js, 'source' picks a data source in server.py (SOURCES), 'options' go to both. Edits are picked up within a minute, no restart needed.",
+  "_about": "The home display's slideshow. Slides play in this order; set enabled false to skip one, private true to leave it out while privacy mode (menu bar) is on. 'type' picks web/slides/<type>.js, 'source' picks a data source in server.py (SOURCES), 'options' go to both. Edits are picked up within a minute, no restart needed.",
   "defaultSeconds": 30,
   "transitionMs": 800,
   "slides": [
@@ -200,7 +200,8 @@
       "title": "Spending",
       "source": "money",
       "seconds": 30,
-      "enabled": true
+      "enabled": true,
+      "private": true
     },
     {
       "id": "server",

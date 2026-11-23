@@ -28,9 +28,11 @@ class FakeProc:
 class Mac:
     """Scripted world: idle(t) gives HID idle seconds at time t, visible(t) what the page reports (True/False/None)."""
 
-    def __init__(self, idle, visible=lambda t: True, front="Claude"):
+    def __init__(self, idle, visible=lambda t: True, front="Claude", requests=(), server=lambda t: True):
         self.t, self.idle, self.visible, self.front = 0.0, idle, visible, front
-        self.shown, self.hidden = [], []
+        self.requests = list(requests)  # times at which the menu bar asks to start the display
+        self.server = server
+        self.shown, self.hidden, self.reasons, self.reports = [], [], [], []
 
     def run(self, seconds):
         def sleep(s):
@@ -38,15 +40,24 @@ class Mac:
             if self.t >= seconds:
                 raise Stop
 
-        def show():
+        def show(why=None):
             self.shown.append(self.t)
+            self.reasons.append(why)
             return FakeProc()
+
+        def take_show_request():
+            due = [r for r in self.requests if r <= self.t]
+            for r in due:
+                self.requests.remove(r)
+            return bool(due)
 
         patches = [
             mock.patch.object(k.time, "time", lambda: self.t),
             mock.patch.object(k.time, "sleep", sleep),
             mock.patch.object(k, "idle_seconds", lambda: self.idle(self.t)),
-            mock.patch.object(k, "server_up", lambda: True),
+            mock.patch.object(k, "server_up", lambda: self.server(self.t)),
+            mock.patch.object(k.st, "take_show_request", take_show_request),
+            mock.patch.object(k, "report", lambda **kw: self.reports.append((self.t, kw))),
             mock.patch.object(k, "last_input_was_space", lambda idle: False),
             mock.patch.object(k, "kill_strays", lambda: None),
             mock.patch.object(k, "show", show),
@@ -142,6 +153,33 @@ class Watcher(unittest.TestCase):
             mac.visible = visible
             mac.run(crash + 20)
         self.assertEqual(len(mac.shown), 2)
+
+
+class StartNow(unittest.TestCase):
+    def test_menu_request_shows_before_idle_threshold(self):
+        asked = 30.0
+        mac = Mac(idle=lambda t: t, requests=[asked]).run(asked + 60)
+        self.assertEqual(len(mac.shown), 1)
+        self.assertLessEqual(mac.shown[0] - asked, k.POLL_S)
+        self.assertIn("menu bar", mac.reasons[0])
+        self.assertEqual(mac.hidden, [])
+
+    def test_request_needs_the_server(self):
+        mac = Mac(idle=lambda t: t, requests=[30.0], server=lambda t: False).run(90)
+        self.assertEqual(mac.shown, [])
+
+    def test_input_after_a_requested_start_still_closes_it(self):
+        asked, touch = 30.0, 60.0
+        mac = Mac(idle=lambda t: t if t < touch else 0.5, requests=[asked]).run(touch + 10)
+        self.assertEqual([why for _, why in mac.hidden], ["input detected"])
+
+    def test_status_is_reported(self):
+        mac = Mac(idle=lambda t: t).run(THRESHOLD + 120)
+        showing = [kw["showing"] for _, kw in mac.reports if "showing" in kw]
+        self.assertEqual(showing, [False, True])
+        times = [t for t, _ in mac.reports]
+        self.assertGreater(len(times), 5)
+        self.assertTrue(all(b - a <= k.HEARTBEAT_S + k.POLL_S for a, b in zip(times, times[1:])), times)
 
 
 class KioskVisible(unittest.TestCase):
