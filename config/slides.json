@@ -72,7 +72,8 @@
       "title": "To do",
       "source": "tasks",
       "seconds": 30,
-      "enabled": true
+      "enabled": true,
+      "private": true
     },
     {
       "id": "onthisday",

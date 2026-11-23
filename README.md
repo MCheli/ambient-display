@@ -35,7 +35,7 @@ A slideshow. Slides, their order and timing live in `config/slides.json`; edits 
 `menubar.py` puts a small monitor icon in the Mac's menu bar (outline when idle, filled while the display is up, crossed out when the server or the idle watcher isn't running). Its menu shows the version (`VERSION` plus the git commit the checkout is on), how long the server has been up, whether the display is on screen and which slide it's showing, when it was last shown and how many slides are in rotation. Two controls:
 
 - **Start display now** opens the display without waiting for the idle timer. Like the idle start, the next keyboard or mouse input closes it (after a 4 s grace, so the click itself doesn't).
-- **Privacy mode** leaves every slide marked `"private": true` in `config/slides.json` (today: Spending) out of the slideshow. The server drops it from `/api/config`, refuses its data and stops fetching it, and a slide already on screen is replaced within about 5 s. The setting survives restarts. Mark another slide private to hide it too.
+- **Privacy mode** leaves every slide marked `"private": true` in `config/slides.json` (today: To do and Spending) out of the slideshow. The server drops them from `/api/config`, refuses their data and stops fetching it, and a slide already on screen is replaced within about 5 s. The setting survives restarts. Mark another slide private to hide it too.
 
 The three processes share a little state as files in `~/Library/Application Support/ambient-display/` (`state.json` for privacy mode, `kiosk.json` for what the idle watcher is doing, `show-now` for a start request), so each keeps working when another is down; see `ambient_state.py`. The menu reads the server's `GET /api/status`. Icons are drawn by `menubar/make_icons.py`.
 
