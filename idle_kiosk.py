@@ -242,5 +242,6 @@ def main() -> None:
             report()
         time.sleep(POLL_S)
 
+
 if __name__ == "__main__":
     main()
