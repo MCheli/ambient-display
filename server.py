@@ -248,10 +248,10 @@ def src_calendar(opts: dict) -> dict:
     return {"events": uniq, "notes": notes}
 
 
-# The Tasks app is growing a second, "agent" to-do list beside Mark's own. One query asks for both lists; each
-# task may then carry "owner" ("human" | "agent") and "status" ("open" | "in_progress" | "blocked" | "done").
-# An older API ignores the parameter and sends only Mark's tasks without those fields, which lands them all in
-# "mine". Change the parameter here if the API ends up naming it differently.
+# The Tasks app has a second, "agent" to-do list beside Mark's own. One query asks for both lists; each task
+# carries "owner" ("human" | "agent"), "status" (the app's open | completed | canceled) and, for agent items,
+# "agent_status" (open | in_progress | blocked | done), which is the marker shown. An older API ignores the
+# parameter and sends only Mark's tasks without those fields, which lands them all in "mine".
 TASKS_QUERY = {"owner": "all"}
 TASK_OWNERS = {"human": "mine", "agent": "agents"}   # API owner -> quadrant key; a missing owner means Mark's
 
@@ -262,7 +262,9 @@ def split_tasks(open_tasks: list[dict], now: dt.datetime | None = None) -> dict:
     nowu = now or dt.datetime.now(dt.timezone.utc)
     out: dict = {"mine": [], "agents": []}
     for t in sorted(open_tasks or [], key=lambda x: x.get("position", 0)):
-        if (t.get("status") or "open") in ("done", "completed") or t.get("completed_at"):
+        state = t.get("agent_status") or t.get("status")   # the agent work state; the app status as fallback
+        if (state or "open") in ("done", "completed", "canceled") or t.get("status") in ("completed", "canceled") \
+                or t.get("completed_at"):
             continue
         days = 0
         try:
@@ -270,8 +272,8 @@ def split_tasks(open_tasks: list[dict], now: dt.datetime | None = None) -> dict:
         except Exception:
             pass
         item = {"title": t.get("title") or "(untitled)", "daysOpen": days, "pushed": int(t.get("push_forward_count") or 0)}
-        if t.get("status"):
-            item["status"] = str(t["status"])
+        if state:
+            item["status"] = str(state)
         out[TASK_OWNERS.get(t.get("owner") or "human", "mine")].append(item)
     return out
 

@@ -58,6 +58,19 @@ class SplitByOwner(unittest.TestCase):
         self.assertEqual(s["mine"], [{"title": "(untitled)", "daysOpen": 0, "pushed": 0},   # position -1 sorts first
                                      {"title": "fresh", "daysOpen": 0, "pushed": 0}])      # no status field: none sent
 
+    def test_marker_reads_agent_status(self):
+        """The live API keeps "status" as the app's open/completed/canceled and sends the work state as "agent_status"."""
+        s = server.split_tasks([task("working", "agent", "open", agent_status="in_progress"),
+                                task("stuck", "agent", "open", agent_status="blocked"),
+                                task("wrapped up", "agent", "open", agent_status="done"),
+                                task("finished", "agent", "completed", agent_status="done"),
+                                task("dropped", "agent", "canceled", agent_status="open"),
+                                task("legacy", "agent", "in_progress"),             # no agent_status: falls back to status
+                                task("mine", "human", "open", agent_status=None)], NOW)
+        self.assertEqual([(t["title"], t["status"]) for t in s["agents"]],
+                         [("working", "in_progress"), ("stuck", "blocked"), ("legacy", "in_progress")])
+        self.assertEqual([t["title"] for t in s["mine"]], ["mine"])
+
     def test_keeps_the_apps_order(self):
         s = server.split_tasks([task("third", position=3), task("first", position=1), task("second", position=2)], NOW)
         self.assertEqual([t["title"] for t in s["mine"]], ["first", "second", "third"])
@@ -88,7 +101,7 @@ class TasksSource(unittest.TestCase):
         self.assertTrue(all(u.startswith(server.TASKS_URL + "/api/cycles/current?") for u in calls))
 
     def test_four_quadrants(self):
-        data, _ = self.fetch({"personal": [task("p mine"), task("p agent", "agent", "in_progress")],
+        data, _ = self.fetch({"personal": [task("p mine"), task("p agent", "agent", "open", agent_status="in_progress")],
                               "professional": [task("w mine", "human")]}, completed=[{"title": "done"}])
         self.assertEqual([t["title"] for t in data["personal"]["mine"]], ["p mine"])
         self.assertEqual([t["title"] for t in data["personal"]["agents"]], ["p agent"])
