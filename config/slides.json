@@ -84,6 +84,15 @@
       "enabled": true
     },
     {
+      "id": "knowledge",
+      "type": "knowledge",
+      "title": "Knowledge",
+      "source": "knowledge",
+      "seconds": 90,
+      "enabled": true,
+      "_note": "Not private on purpose: in privacy mode the graph stays, the page just hides its preview cards. Skipped quietly while the 1Password item 'Knowledge ambient key' doesn't exist."
+    },
+    {
       "id": "presence",
       "type": "ha-timeline",
       "title": "Around the house",

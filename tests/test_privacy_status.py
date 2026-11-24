@@ -26,6 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import ambient_state as st  # noqa: E402
 import server  # noqa: E402
 
+server.PORT = PORT   # another test module may have imported server first, with the real port; the Host check uses this
+
 CONFIG = {"slides": [
     {"id": "calendar", "type": "calendar", "title": "Calendar", "source": "calendar", "enabled": True},
     {"id": "tasks", "type": "tasks", "title": "To do", "source": "tasks", "enabled": True, "private": True},
@@ -109,13 +111,15 @@ class Server(unittest.TestCase):
         """The real config/slides.json: the To do and Spending slides are the ones privacy mode hides."""
         cfg = json.loads(server.CONFIG.read_text())
         self.assertEqual({s["id"] for s in cfg["slides"] if st.is_private(s)}, {"tasks", "money"})
-        st.set_privacy(True)
-        shown = [s["id"] for s in server.screen_config(cfg)["slides"]]
-        self.assertNotIn("tasks", shown)
-        self.assertNotIn("money", shown)
-        self.assertIn("calendar", shown)
-        st.set_privacy(False)
-        self.assertIn("tasks", [s["id"] for s in server.screen_config(cfg)["slides"]])
+        with mock.patch.object(server, "secret", lambda name: "k"):   # the shipped config has a slide that needs one
+            st.set_privacy(True)
+            shown = [s["id"] for s in server.screen_config(cfg)["slides"]]
+            self.assertNotIn("tasks", shown)
+            self.assertNotIn("money", shown)
+            self.assertIn("calendar", shown)
+            self.assertIn("knowledge", shown)   # stays on in privacy mode; the slide itself hides the text
+            st.set_privacy(False)
+            self.assertIn("tasks", [s["id"] for s in server.screen_config(cfg)["slides"]])
 
     def test_status(self):
         st.set_privacy(True)

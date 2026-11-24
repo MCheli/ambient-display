@@ -65,6 +65,13 @@ async function loadConfig() {
       // A new version of the page or server shipped: reload so the screen never runs stale code.
       if (pageBuild && c._build && c._build !== pageBuild) { location.reload(); return config; }
       pageBuild = pageBuild || c._build; config = c;
+      // Privacy mode, for slides that stay on screen but show less while it's on (knowledge): kept on <html
+      // data-privacy>, and announced as an "ambient-privacy" event each time it changes (lib.js privacyOn()).
+      const priv = c._privacy ? "1" : "0";
+      if (document.documentElement.dataset.privacy !== priv) {
+        document.documentElement.dataset.privacy = priv;
+        document.dispatchEvent(new CustomEvent("ambient-privacy", { detail: { privacy: priv === "1" } }));
+      }
       // The slide on screen was just taken out (privacy mode turned on, or disabled in slides.json): move on now.
       if (current && !pin && !busy && !enabled().some(s => s.id === current.slide.id)) next();
     }

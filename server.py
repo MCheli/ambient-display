@@ -10,6 +10,8 @@ Serves web/ on http://127.0.0.1:8765/ plus:
 
 Privacy mode (ambient_state.privacy_on(), toggled from the menu bar) leaves slides marked "private": true out of
 /api/config, refuses their data and stops warming them, so nothing from them reaches the screen while it's on.
+/api/config also carries "_privacy" for slides that stay on but show less in privacy mode (the knowledge slide).
+A slide whose source needs a secret that isn't in the vault (REQUIRES) is left out of /api/config quietly.
 
 Data sources live in SOURCES below. Each is a function (options) -> dict that may be
 slow; results are cached per (source, options) for the source's TTL, and a background
@@ -52,15 +54,21 @@ OP = "/opt/homebrew/bin/op"
 HA_URL = "https://home.markcheli.com"
 TASKS_URL = "https://tasks.markcheli.com"
 TALLIED_URL = "https://money.markcheli.com/api/v1"
+KNOWLEDGE_URL = "https://knowledge.markcheli.com/ambient"   # the knowledge app's kiosk page, framed by the knowledge slide
 KUMA_URL = "https://status.markcheli.com/api/status-page/heartbeat/homelab"
 HOLIDAYS_ICS = "https://calendar.google.com/calendar/ical/en.usa%23holiday%40group.v.calendar.google.com/public/basic.ics"
 SECRETS = {
     "ha": "op://Agents/HA agent token/credential",
     "tasks": "op://Agents/Tasks API key/credential",
     "tallied": "op://Agents/Tallied API key/credential",   # read-only key "ambient-display"
+    "knowledge": "op://Agents/Knowledge ambient key/credential",   # the knowledge app's screensaver key (kn_…)
     # Item "Google Calendar iCal (personal)", referenced by ID because op:// paths can't contain "(".
     "ics_personal": "op://Agents/g2hiv5u6aarvysgjtawefw254m/credential",
 }
+# source -> the secret it can't work without. A slide whose secret isn't in the vault (yet) is left out of the
+# slideshow quietly (screen_config) instead of putting an error on the screen, and logged once.
+REQUIRES = {"knowledge": "knowledge"}
+SECRET_RETRY_S = 300   # a secret `op` couldn't read stays "missing" this long before it's asked for again
 INDOOR_TEMPS = [  # averaged for "Inside" on the status slide
     "sensor.bedroom_motion_sensor_temperature",
     "sensor.top_of_stairs_sensor_temperature",
@@ -71,6 +79,8 @@ LOCKS = {"lock.front": "Front", "lock.back": "Back", "lock.basement": "Basement"
 
 log = logging.getLogger("ambient")
 _secrets: dict[str, str | None] = {}
+_secret_missing: dict[str, float] = {}   # name -> time.time() of the last failed read (see SECRET_RETRY_S)
+_missing_logged: set[str] = set()         # secrets whose absence has been logged once already
 _cache: dict[str, tuple[float, dict]] = {}
 _cache_lock = threading.Lock()
 _last_key = 0.0   # time.time() of the last Space press/release the kiosk page reported
@@ -89,9 +99,12 @@ def _op_token() -> str | None:
 
 
 def secret(name: str) -> str | None:
-    """Read a secret once per process (re-tried while it keeps failing)."""
+    """Read a secret once per process. A failed read (item not in the vault, op down) is remembered for
+    SECRET_RETRY_S so callers that run often (/api/config every 5 s) don't spawn `op` every time."""
     if _secrets.get(name):
         return _secrets[name]
+    if time.time() - _secret_missing.get(name, 0) < SECRET_RETRY_S:
+        return None
     tok = _op_token()
     if not tok:
         return None
@@ -102,7 +115,20 @@ def secret(name: str) -> str | None:
     except Exception:
         val = None
     _secrets[name] = val
+    if val is None:
+        _secret_missing[name] = time.time()
     return val
+
+
+def available(slide: dict) -> bool:
+    """False for a slide whose source needs a secret (REQUIRES) that isn't readable: the slide is skipped quietly."""
+    need = REQUIRES.get(slide.get("source") or "")
+    if not need or secret(need):
+        return True
+    if need not in _missing_logged:
+        _missing_logged.add(need)
+        log.info("slide %s skipped: the 1Password item for secret %r is not available", slide.get("id"), need)
+    return False
 
 
 def get(url: str, headers: dict | None = None, timeout: float = 15.0) -> bytes:
@@ -140,11 +166,13 @@ def build_id() -> str:
 
 
 def screen_config(cfg: dict | None = None) -> dict:
-    """The slideshow as the screen may show it right now: private slides are left out while privacy mode is on."""
+    """The slideshow as the screen may show it right now: private slides are left out while privacy mode is on,
+    and slides whose secret isn't in the vault (available()) are left out always. `_privacy` tells the page the
+    mode, for slides that stay on in privacy mode but show less (knowledge)."""
     cfg = cfg if cfg is not None else load_config()
-    if not st.privacy_on():
-        return {**cfg, "_privacy": False}
-    return {**cfg, "_privacy": True, "slides": [s for s in cfg.get("slides", []) if not st.is_private(s)]}
+    privacy = st.privacy_on()
+    slides = [s for s in cfg.get("slides", []) if available(s) and not (privacy and st.is_private(s))]
+    return {**cfg, "_privacy": privacy, "slides": slides}
 
 
 def status() -> dict:
@@ -453,6 +481,18 @@ def src_money(opts: dict) -> dict:
     return {"pace": {k: pace.get(k) for k in keep_pace}, "week": {k: week.get(k) for k in keep_week}}
 
 
+def src_knowledge(opts: dict) -> dict:
+    """The address of the knowledge app's ambient page (a 3D graph of Mark's notes drifting through space), for the
+    iframe in web/slides/knowledge.js. The key goes only in the URL fragment: a fragment is never sent to any
+    server, and the page reads it and sends it as an X-API-Key header itself. Never a query string (it would land in
+    access logs). Privacy is the slide's business (`&privacy=1` in the fragment plus a postMessage), so this data
+    doesn't depend on privacy mode and can be cached for a long time."""
+    key = secret("knowledge")
+    if not key:
+        raise RuntimeError("no knowledge ambient key")
+    return {"src": f"{opts.get('url') or KNOWLEDGE_URL}#key={urllib.parse.quote(key, safe='')}"}
+
+
 LOCAL_QUOTES = [  # fallback when ZenQuotes is down; same list as the daily report's
     ("The best way out is always through.", "Robert Frost"),
     ("Success is not final, failure is not fatal: it is the courage to continue that counts.", "Winston Churchill"),
@@ -627,6 +667,7 @@ SOURCES = {
     "quote": (src_quote, 600),
     "onthisday": (src_onthisday, 600),
     "server": (src_server, 30),
+    "knowledge": (src_knowledge, 3600),   # only an address; the key doesn't change
 }
 # Fake data per source for `GET /api/slide/<id>?fixture=1` (the page passes `?fixture=1` on). Never cached, never
 # fetched from anywhere, so a slide's look can be checked without real data on the screen or in a screenshot.
@@ -727,6 +768,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._json({"error": "no such slide"}, 404)
             if st.is_private(slide) and st.privacy_on():
                 return self._json({"error": "hidden in privacy mode"}, 403)
+            if not available(slide):
+                return self._json({"error": "unavailable"}, 404)
             query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             if query.get("fixture") and slide.get("source") in FIXTURES:
                 return self._json({"generated": now().isoformat(timespec="seconds"), "fixture": True,

@@ -3,6 +3,12 @@ export const MONTHS = ["January","February","March","April","May","June","July",
 export const DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 export const LAT = 42.2611, LON = -71.4636;  // Ashland, MA
 
+// Privacy mode as the page last heard it from /api/config (index.html keeps it on <html data-privacy> and fires an
+// "ambient-privacy" event, detail {privacy}, when it changes). Private slides never get this far; it's for slides
+// that stay on screen in privacy mode but show less, like knowledge.
+export const privacyOn = () => document.documentElement.dataset.privacy === "1";
+export const onPrivacy = fn => document.addEventListener("ambient-privacy", e => fn(!!e.detail?.privacy));
+
 export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 // Date-only strings ("2026-10-31") are local days, not UTC midnight.
