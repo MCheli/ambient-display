@@ -616,10 +616,10 @@ def src_server(opts: dict) -> dict:
     }
 
 
-# name -> (function, cache TTL seconds)
+# name -> (function, cache TTL seconds). What the screen shows can be up to TTL + WARM_EVERY old.
 SOURCES = {
     "calendar": (src_calendar, 300),
-    "tasks": (src_tasks, 120),
+    "tasks": (src_tasks, 30),   # short: agents add and update items all the time, and it's two quick calls
     "status": (src_status, 120),
     "ha_history": (src_ha_history, 300),
     "ha_timeline": (src_ha_timeline, 120),
@@ -653,24 +653,32 @@ def slide_data(slide: dict, force: bool = False) -> dict:
     return data
 
 
+WARM_EVERY = 15   # seconds between warmer passes; a pass only refetches what is past its TTL
+
+
+def warm_once() -> None:
+    """One warmer pass: drop private data while privacy mode is on, refetch every enabled slide's expired data."""
+    if st.privacy_on():
+        drop = {s.get("source") for s in load_config().get("slides", []) if st.is_private(s)}
+        with _cache_lock:
+            for key in [k for k in _cache if any(k.startswith(str(n) + "{") for n in drop)]:
+                del _cache[key]
+    for s in screen_config().get("slides", []):
+        if s.get("enabled", True):
+            try:
+                slide_data(s)
+            except Exception as e:
+                log.warning("warm %s failed: %s", s.get("id"), type(e).__name__)
+
+
 def warmer() -> None:
     """Keep every enabled slide's data fresh so slide changes never wait on a network call."""
     while True:
         try:
-            if st.privacy_on():
-                drop = {s.get("source") for s in load_config().get("slides", []) if st.is_private(s)}
-                with _cache_lock:
-                    for key in [k for k in _cache if any(k.startswith(str(n) + "{") for n in drop)]:
-                        del _cache[key]
-            for s in screen_config().get("slides", []):
-                if s.get("enabled", True):
-                    try:
-                        slide_data(s)
-                    except Exception as e:
-                        log.warning("warm %s failed: %s", s.get("id"), type(e).__name__)
+            warm_once()
         except Exception as e:
             log.warning("config unreadable: %s", e)
-        time.sleep(60)
+        time.sleep(WARM_EVERY)
 
 
 # ----------------------------------------------------------------- server ----
