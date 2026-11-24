@@ -124,6 +124,44 @@ class TasksSource(unittest.TestCase):
                 server.src_tasks({})
 
 
+class Freshness(unittest.TestCase):
+    """The cache and the warmer together: a task an agent adds shows up on the screen within a minute.
+    (v1.2.0 cached tasks 120 s and warmed every 60 s, so the agents' quadrants could show data up to 3 minutes old:
+    ten agent items made right after a warm were missing when the display was opened a minute later.)"""
+
+    SLIDE = {"id": "tasks", "type": "tasks", "source": "tasks", "private": True}
+
+    def test_worst_case_age_is_under_a_minute(self):
+        self.assertLessEqual(server.SOURCES["tasks"][1] + server.WARM_EVERY, 60)
+
+    def test_new_agent_item_reaches_the_screen_within_a_minute(self):
+        clock = [0.0]
+        added_at = None
+
+        def fake_get(url, headers=None, timeout=15.0):
+            cat = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["category"][0]
+            new = added_at is not None and clock[0] >= added_at and cat == "personal"
+            return json.dumps({"tasks": {"open": [task("new", "agent", "open", agent_status="open")] if new else []}}).encode()
+
+        with mock.patch.object(server, "secret", lambda name: "k"), mock.patch.object(server, "get", fake_get), \
+             mock.patch.object(server.time, "time", lambda: clock[0]), \
+             mock.patch.object(server.st, "privacy_on", lambda: False), \
+             mock.patch.object(server, "screen_config", lambda cfg=None: {"slides": [self.SLIDE]}), \
+             mock.patch.dict(server._cache, clear=True):
+            seen = None
+            for step in range(0, 400):
+                clock[0] = float(step)
+                if step % server.WARM_EVERY == 0:
+                    server.warm_once()
+                    if added_at is None and step >= 120:
+                        added_at = step + 1            # the worst moment: just after a warm fetched without it
+                if added_at is not None and server.slide_data(self.SLIDE)["personal"]["agents"]:
+                    seen = step
+                    break
+        self.assertIsNotNone(seen, "the new agent item never showed")
+        self.assertLessEqual(seen - added_at, 60)
+
+
 class Fixture(unittest.TestCase):
     def test_fixture_needs_no_network_and_covers_every_state(self):
         with mock.patch.object(server, "get", side_effect=AssertionError("fixture must not fetch")), \

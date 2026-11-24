@@ -54,7 +54,7 @@ probe-homelab.sh (every 15 min) ──> ~/Library/Caches/ambient-display/homelab
 probe-metrics.sh (every minute) ──> ~/Library/Caches/ambient-display/metrics/*.json ──> server source
 ```
 
-`server.py` (Python 3, stdlib plus `icalendar`, `recurring-ical-events`, `websocket-client` in `.venv`, pinned in `requirements.txt`) has one function per data source in `SOURCES`, each with a cache TTL. A background thread keeps every enabled slide's data warm so slide changes never wait.
+`server.py` (Python 3, stdlib plus `icalendar`, `recurring-ical-events`, `websocket-client` in `.venv`, pinned in `requirements.txt`) has one function per data source in `SOURCES`, each with a cache TTL. A background thread keeps every enabled slide's data warm so slide changes never wait (a pass every 15 s refetches whatever is past its TTL, so data on screen is at most TTL + 15 s old; To do uses 30 s, so an item an agent adds shows within 45 s).
 
 | Source | Gets data from |
 |---|---|
