@@ -61,7 +61,7 @@ SECRETS = {
     "ha": "op://Agents/HA agent token/credential",
     "tasks": "op://Agents/Tasks API key/credential",
     "tallied": "op://Agents/Tallied API key/credential",   # read-only key "ambient-display"
-    "knowledge": "op://Agents/Knowledge ambient key/credential",   # the knowledge app's screensaver key (kn_…)
+    "knowledge": "op://Agents/Ambient Knowledge Key/credential",   # the knowledge app's screensaver key (kn_…)
     # Item "Google Calendar iCal (personal)", referenced by ID because op:// paths can't contain "(".
     "ics_personal": "op://Agents/g2hiv5u6aarvysgjtawefw254m/credential",
 }
