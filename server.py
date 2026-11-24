@@ -2,7 +2,7 @@
 
 Serves web/ on http://127.0.0.1:8765/ plus:
   GET /api/config          the slideshow definition (config/slides.json)
-  GET /api/slide/<id>      data for one slide, from the source the slide names
+  GET /api/slide/<id>      data for one slide, from the source the slide names (?fixture=1: fake sample data, FIXTURES)
   GET /healthz
   GET /api/status          version, uptime, privacy mode, the slide on screen, the idle watcher's state (menu bar)
   POST /api/key            the page saw Space (skip slide); GET returns when, for idle_kiosk.py
@@ -248,28 +248,71 @@ def src_calendar(opts: dict) -> dict:
     return {"events": uniq, "notes": notes}
 
 
+# The Tasks app has a second, "agent" to-do list beside Mark's own. One query asks for both lists; each task
+# carries "owner" ("human" | "agent"), "status" (the app's open | completed | canceled) and, for agent items,
+# "agent_status" (open | in_progress | blocked | done), which is the marker shown. An older API ignores the
+# parameter and sends only Mark's tasks without those fields, which lands them all in "mine".
+TASKS_QUERY = {"owner": "all"}
+TASK_OWNERS = {"human": "mine", "agent": "agents"}   # API owner -> quadrant key; a missing owner means Mark's
+
+
+def split_tasks(open_tasks: list[dict], now: dt.datetime | None = None) -> dict:
+    """The open tasks of one category as {"mine": [...], "agents": [...]}, each item {title, daysOpen, pushed, status?}.
+    Anything already done is left out; the lists are in the app's own order."""
+    nowu = now or dt.datetime.now(dt.timezone.utc)
+    out: dict = {"mine": [], "agents": []}
+    for t in sorted(open_tasks or [], key=lambda x: x.get("position", 0)):
+        state = t.get("agent_status") or t.get("status")   # the agent work state; the app status as fallback
+        if (state or "open") in ("done", "completed", "canceled") or t.get("status") in ("completed", "canceled") \
+                or t.get("completed_at"):
+            continue
+        days = 0
+        try:
+            days = max(0, (nowu - dt.datetime.fromisoformat(t["created_at"].replace("Z", "+00:00"))).days)
+        except Exception:
+            pass
+        item = {"title": t.get("title") or "(untitled)", "daysOpen": days, "pushed": int(t.get("push_forward_count") or 0)}
+        if state:
+            item["status"] = str(state)
+        out[TASK_OWNERS.get(t.get("owner") or "human", "mine")].append(item)
+    return out
+
+
 def src_tasks(opts: dict) -> dict:
+    """Open tasks per category, split by owner: {personal: {mine, agents, done, since}, professional: {...}}."""
     key = secret("tasks")
     if not key:
         raise RuntimeError("no tasks API key")
-    out: dict = {"personal": [], "professional": []}
-    nowu = dt.datetime.now(dt.timezone.utc)
+    out: dict = {}
     for cat in ("personal", "professional"):
-        d = json.loads(get(f"{TASKS_URL}/api/cycles/current?" + urllib.parse.urlencode({"category": cat}),
-                           {"X-API-Key": key, "Accept": "application/json"}))
-        cyc = d.get("cycle") or {}
-        tasks = d.get("tasks", {})
-        for t in sorted(tasks.get("open", []) or [], key=lambda x: x.get("position", 0)):
-            days = 0
-            try:
-                days = max(0, (nowu - dt.datetime.fromisoformat(t["created_at"].replace("Z", "+00:00"))).days)
-            except Exception:
-                pass
-            out[cat].append({"title": t.get("title") or "(untitled)", "daysOpen": days,
-                             "pushed": int(t.get("push_forward_count") or 0)})
-        out[cat + "Done"] = len(tasks.get("completed", []) or [])
-        out[cat + "Since"] = cyc.get("started_at")
+        q = urllib.parse.urlencode({"category": cat, **TASKS_QUERY})
+        d = json.loads(get(f"{TASKS_URL}/api/cycles/current?{q}", {"X-API-Key": key, "Accept": "application/json"}))
+        tasks = d.get("tasks", {}) or {}
+        out[cat] = {**split_tasks(tasks.get("open", []) or []),
+                    "done": len(tasks.get("completed", []) or []), "since": (d.get("cycle") or {}).get("started_at")}
     return out
+
+
+def fixture_tasks(opts: dict) -> dict:
+    """Clearly fake To do data for previews (`?fixture=1`), so the slide's look can be checked without putting any
+    real task on a screenshot. Covers every state at once: a short list, agent statuses, an overflowing list, empty."""
+    ago = lambda days: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat()
+    task = lambda title, days, owner=None, status=None, pushed=0: {
+        "title": title, "created_at": ago(days), "push_forward_count": pushed,
+        **({"owner": owner} if owner else {}), **({"status": status} if status else {})}
+    personal = [task("Sample: book the car's inspection", 3), task("Sample: return library books", 1, pushed=1),
+                task("Sample: fix the porch light", 16, pushed=2), task("Sample: plan the trip", 0),
+                task("Sample: rotate the backup drive", 5, "agent", "in_progress"),
+                task("Sample: draft the holiday card list", 2, "agent", "open"),
+                task("Sample: renew the domain (needs a card)", 9, "agent", "blocked"),
+                task("Sample: already finished", 4, "agent", "done")]
+    professional = [task(f"Sample: {w}", i * 2, pushed=1 if i in (2, 6) else 0) for i, w in enumerate(
+        ["review the quarterly plan", "write the design note", "prepare the demo", "reply to the vendor",
+         "tidy the backlog", "schedule the retro", "update the roadmap", "read the spec", "file the expense report",
+         "book the conference travel", "mentor session prep"])]
+    return {"personal": {**split_tasks(personal), "done": 2, "since": ago(6)},
+            "professional": {**split_tasks(professional), "done": 5, "since": ago(6)},
+            "fixture": True}
 
 
 def src_status(opts: dict) -> dict:
@@ -585,6 +628,11 @@ SOURCES = {
     "onthisday": (src_onthisday, 600),
     "server": (src_server, 30),
 }
+# Fake data per source for `GET /api/slide/<id>?fixture=1` (the page passes `?fixture=1` on). Never cached, never
+# fetched from anywhere, so a slide's look can be checked without real data on the screen or in a screenshot.
+FIXTURES = {
+    "tasks": fixture_tasks,
+}
 
 
 def slide_data(slide: dict, force: bool = False) -> dict:
@@ -671,6 +719,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._json({"error": "no such slide"}, 404)
             if st.is_private(slide) and st.privacy_on():
                 return self._json({"error": "hidden in privacy mode"}, 403)
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            if query.get("fixture") and slide.get("source") in FIXTURES:
+                return self._json({"generated": now().isoformat(timespec="seconds"), "fixture": True,
+                                   "data": FIXTURES[slide["source"]](slide.get("options", {}))})
             try:
                 return self._json({"generated": now().isoformat(timespec="seconds"), "data": slide_data(slide)})
             except Exception as e:

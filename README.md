@@ -18,7 +18,7 @@ A slideshow. Slides, their order and timing live in `config/slides.json`; edits 
 |---|---|---|---|
 | `calendar` | `calendar` | `calendar` | Big date and clock, month progress, this month plus the next two, coming-up list (events, holidays, birthdays, anniversaries), 6-day weather |
 | `temperature` | `ha-history` | `ha_history` | 24 h line chart of 4 room sensors, the outdoor station and two mini-splits (same set as HA's Monitoring → Temperature view), night shaded; "now" column with each sensor's 24 h low and high |
-| `tasks` | `tasks` | `tasks` | Open tasks, Personal and Professional side by side, with days open and push-forward count |
+| `tasks` | `tasks` | `tasks` | Open tasks in four quadrants: Personal and Professional across, Mark's own list ("Mine") above the agents' list. Days open and push-forward count per item; agent items show their status (in progress, blocked). A full quadrant ends in "+ N more", an empty one says "Nothing open". Option `maxPerQuadrant` (default 8) |
 | `quote` | `quote` | `quote` | Quote of the day from ZenQuotes (same source as the daily report), large serif type |
 | `onthisday` | `onthisday` | `onthisday` | One of Wikipedia's curated "On this day" events for today, a different one each time round: year, how many years ago, the event, its article's summary and picture |
 | `presence` | `ha-timeline` | `ha_timeline` | 12 h timeline of the 3 door locks, 5 motion sensors and 6 room-occupancy sensors (same set as HA's Monitoring → History view), night shaded, current state and activity count per row |
@@ -60,7 +60,7 @@ probe-metrics.sh (every minute) ──> ~/Library/Caches/ambient-display/metrics
 |---|---|
 | `calendar` | Google public US-holiday iCal; personal calendar's private iCal (1Password `Google Calendar iCal (personal)`, read by item ID); yearly birthdays/anniversaries in `data/annual.json`; calendar titles like "Dad's Birthday" become birthdays and merge |
 | `ha_history` | Home Assistant REST `/api/history/period`, bucketed (default 10 min), `sun.sun` for night shading. Options: `hours`, `bucketMinutes`, `unit`, `nightShading`, `series: [{entity, attribute?, label}]` |
-| `tasks` | tasks.markcheli.com `/api/cycles/current` (personal, professional), key `op://Agents/Tasks API key/credential` |
+| `tasks` | tasks.markcheli.com `/api/cycles/current?category=…&owner=all` (personal, professional), key `op://Agents/Tasks API key/credential`. Open tasks are split by `owner` (`human` → Mine, `agent` → Agents; no owner = Mine) and any with `status` `done` are dropped; an API that ignores `owner=all` just leaves the agent quadrants empty. The parameter lives in `TASKS_QUERY` in `server.py` |
 | `quote` | zenquotes.io `/api/today` (free, no key, credit shown), cached for the day; built-in list if it's down |
 | `onthisday` | Wikipedia REST `/feed/onthisday/selected/MM/DD` (no key), cached for the day; the main article per event is the linked one whose summary mentions the date |
 | `ha_timeline` | Home Assistant `/api/history/period`, merged into state spans per entity. Options: `hours`, `nightShading`, `groups: [{label, activeLabel, words?, rows: [{entity, label}]}]`; colored = on / unlocked / home |
@@ -79,6 +79,7 @@ Secrets come from the read-only 1Password service account (token in the login Ke
 - **Another Home Assistant chart:** copy the `temperature` entry, give it a new `id`, `title`, and `options.series` (any numeric entities; `attribute` for things like `current_temperature`). Up to 8 series; colors come from the validated palette in order.
 - **A new kind of slide:** add `web/slides/<type>.js` exporting `render(el, data, slide)` (return `{ tick }` for a per-second update), and if it needs new data, add a function to `SOURCES` in `server.py` and restart the server (`launchctl kickstart -k gui/$(id -u)/com.markcheli.ambient-display`).
 - **Preview one slide:** `http://127.0.0.1:8765/?slide=<id>` (no fade). Render it headless at the monitor's size with Chrome `--headless=new --window-size=2560,1440 --screenshot=out.png`.
+- **Preview with sample data:** add `&fixture=1` (`http://127.0.0.1:8765/?slide=tasks&fixture=1`). The server answers from `FIXTURES` in `server.py` instead of the real source: clearly fake "Sample: …" items covering every state (short list, agent statuses, an overflowing list, an empty quadrant), with the subtitle "Sample data". Only the To do slide has a fixture so far. Use this, never the live slide, for any screenshot of To do. Privacy mode still hides the slide, fixture or not.
 
 - **Check the real screen:** `.venv/bin/python check_kiosk.py` opens the kiosk window (if it isn't up), reads the slideshow state and any JavaScript errors through Chrome's local debugging port (127.0.0.1:9223), and closes it again. Run `node --check` on changed `.js` files first; a syntax error blanks the whole display.
 

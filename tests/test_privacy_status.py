@@ -86,6 +86,17 @@ class Server(unittest.TestCase):
             self.assertNotIn("data", body)
         self.assertEqual(get("/api/slide/calendar")[0], 200)
 
+    def test_fixture_data_for_previews(self):
+        """?fixture=1 gives a slide's fake sample data (FIXTURES) instead of its source; privacy mode still hides it."""
+        code, body = get("/api/slide/tasks?fixture=1")
+        self.assertEqual(code, 200)
+        self.assertTrue(body["fixture"])
+        self.assertEqual(set(body["data"]) >= {"personal", "professional"}, True)
+        self.assertTrue(all(t["title"].startswith("Sample: ") for t in body["data"]["personal"]["mine"]))
+        self.assertEqual(get("/api/slide/calendar?fixture=1")[1]["data"], {"days": []})   # no fixture: the source
+        st.set_privacy(True)
+        self.assertEqual(get("/api/slide/tasks?fixture=1")[0], 403)
+
     def test_privacy_takes_effect_without_restart(self):
         st.set_privacy(True)
         self.assertNotIn("money", self.ids())
