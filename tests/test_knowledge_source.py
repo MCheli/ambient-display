@@ -54,7 +54,7 @@ class KnowledgeSource(unittest.TestCase):
 
 
 class SkipsItselfWithoutTheKey(unittest.TestCase):
-    """While the 1Password item "Knowledge ambient key" doesn't exist, the slide is left out of the slideshow,
+    """While the 1Password item "Ambient Knowledge Key" doesn't exist, the slide is left out of the slideshow,
     with no error on the screen and one log line."""
 
     def setUp(self):

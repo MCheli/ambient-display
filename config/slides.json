@@ -90,7 +90,7 @@
       "source": "knowledge",
       "seconds": 90,
       "enabled": true,
-      "_note": "Not private on purpose: in privacy mode the graph stays, the page just hides its preview cards. Skipped quietly while the 1Password item 'Knowledge ambient key' doesn't exist."
+      "_note": "Not private on purpose: in privacy mode the graph stays, the page just hides its preview cards. Skipped quietly while the 1Password item 'Ambient Knowledge Key' doesn't exist."
     },
     {
       "id": "presence",
