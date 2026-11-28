@@ -742,6 +742,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._json({"error": "bad host"}, 421)
         return True
 
+    def _bad_origin(self) -> bool:
+        # Browsers send Origin on every POST; refuse one from another site so a page open elsewhere on this Mac
+        # can't post to the API (a simple cross-site POST needs no preflight). No Origin = a local script or test.
+        origin = self.headers.get("Origin")
+        if origin is None or origin in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
+            return False
+        self._json({"error": "bad origin"}, 403)
+        return True
+
     def do_GET(self):
         if self._bad_host():
             return
@@ -785,7 +794,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         global _last_key
-        if self._bad_host():
+        if self._bad_host() or self._bad_origin():
             return
         path = urllib.parse.urlparse(self.path).path
         if path == "/api/key":

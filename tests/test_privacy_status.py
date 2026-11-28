@@ -146,6 +146,18 @@ class Server(unittest.TestCase):
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(e.exception.code, 421)
 
+    def test_post_from_other_origin_refused(self):
+        before = server._last_key
+        req = urllib.request.Request(BASE + "/api/key", data=b"", method="POST",
+                                     headers={"Origin": "https://evil.example"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(e.exception.code, 403)
+        self.assertEqual(server._last_key, before)
+        for origin in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
+            req = urllib.request.Request(BASE + "/api/key", data=b"", method="POST", headers={"Origin": origin})
+            self.assertEqual(urllib.request.urlopen(req, timeout=5).status, 200, origin)
+
 
 class ShowRequest(unittest.TestCase):
     def test_request_is_taken_once(self):
