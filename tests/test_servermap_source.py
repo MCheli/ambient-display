@@ -146,6 +146,11 @@ class FixtureAndConfig(unittest.TestCase):
             self.assertEqual(s["source"], "servermap")
             self.assertTrue((ROOT / "web" / "slides" / f"{s['type']}.js").exists())
 
+    def test_only_the_3d_slide_is_in_rotation(self):
+        slides = {s["id"]: s for s in json.loads(server.CONFIG.read_text())["slides"]}
+        self.assertIs(slides["servermap"]["enabled"], False)   # kept, but off by default
+        self.assertIs(slides["server3d"]["enabled"], True)
+
     def test_three_is_vendored(self):
         self.assertTrue((ROOT / "web" / "vendor" / "three" / "three.module.min.js").stat().st_size > 100_000)
         self.assertIn("MIT", (ROOT / "web" / "vendor" / "three" / "LICENSE").read_text())
