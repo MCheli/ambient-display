@@ -229,7 +229,8 @@
       "subtitle": "83rr-poweredge",
       "source": "servermap",
       "seconds": 36,
-      "enabled": true,
+      "enabled": false,
+      "_note": "Off since 1.4.1: Mark picked Cluster 3D. Kept working; set \"enabled\": true to bring it back.",
       "options": {
         "modeSeconds": 6
       }
@@ -241,7 +242,7 @@
       "source": "servermap",
       "seconds": 60,
       "enabled": true,
-      "_note": "Experimental (Jurassic Park look): the same pods as 3D hexagonal columns. Pick this or Cluster map later and disable the other.",
+      "_note": "Experimental (Jurassic Park look): the same pods as 3D hexagonal columns. The cluster slide in rotation; Cluster map is off.",
       "options": {
         "colourSeconds": 12,
         "focusSeconds": 9
