@@ -237,15 +237,14 @@
     },
     {
       "id": "server3d",
-      "type": "server3d",
+      "type": "control3d",
       "title": "Cluster 3D",
-      "source": "servermap",
+      "source": "control3d",
       "seconds": 60,
       "enabled": true,
-      "_note": "Experimental (Jurassic Park look): the same pods as 3D hexagonal columns. The cluster slide in rotation; Cluster map is off.",
+      "_note": "The 83rr control page's kiosk view (its 3D cluster map, tour and info panel) in an iframe kept alive between showings; the 3D code lives only in MCheli/83rr-control. The cluster slide in rotation; Cluster map is off.",
       "options": {
-        "colourSeconds": 12,
-        "focusSeconds": 9
+        "url": "https://server.ops.markcheli.com/?view=3d&kiosk=1"
       }
     },
     {

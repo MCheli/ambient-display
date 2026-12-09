@@ -820,10 +820,19 @@ def map_payload(raw: dict, alerts: dict | None, status: dict, now_ts: float, inc
     }
 
 
+CONTROL3D_URL = "https://server.ops.markcheli.com/?view=3d&kiosk=1"
+
+
+def src_control3d(opts: dict) -> dict:
+    """The Cluster 3D slide: just the control page's kiosk address (the page itself, in an iframe, draws the 3D map;
+    the display's Chrome reaches the LAN, unlike this server). `options.url` overrides it."""
+    return {"src": opts.get("url") or CONTROL3D_URL}
+
+
 def src_servermap(opts: dict) -> dict:
-    """The 83rr control page's cluster map (one hexagon per pod, grouped by namespace) for the "servermap" and
-    "server3d" slides, from the files probe-map.sh leaves in METRICS every 30 s. The files outlive a failed probe,
-    so the slides keep the last good map and say it's stale."""
+    """The 83rr control page's cluster map (one hexagon per pod, grouped by namespace) for the "servermap" slide,
+    from the files probe-map.sh leaves in METRICS every 30 s. The files outlive a failed probe, so the slide keeps
+    the last good map and says it's stale."""
     try:
         raw = json.loads((METRICS / "control-map.json").read_text())
     except FileNotFoundError:
@@ -920,7 +929,8 @@ SOURCES = {
     "quote": (src_quote, 600),
     "onthisday": (src_onthisday, 600),
     "server": (src_server, 30),
-    "servermap": (src_servermap, 15),   # the hexagon slides (flat and 3D) share it; the probe writes every 30 s
+    "servermap": (src_servermap, 15),   # the flat Cluster map slide; the probe writes every 30 s
+    "control3d": (src_control3d, 3600),   # only an address: the control page in an iframe draws Cluster 3D
     "knowledge": (src_knowledge, 3600),   # only an address; the key doesn't change
 }
 # Fake data per source for `GET /api/slide/<id>?fixture=1` (the page passes `?fixture=1` on). Never cached, never
