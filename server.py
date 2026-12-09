@@ -679,6 +679,14 @@ def _alert_counts(alerts: list[dict], names: dict[str, set[str]], since: float) 
 ALERT_LIST_MAX = 3        # alerts the 3D slide lists for the namespace the camera is on
 _RECOVERED_WORDS = re.compile(r"\b(recovered|resolved|back up|is up|succeeded again|ok again)\b|\u2705", re.I)
 _STATE_RANK = {"firing": 0, "alert": 1, "quiet": 1, "recovered": 2}
+# Grafana titles start with "🚨 [FIRING:2]" or "✅ [RESOLVED]", which would contradict the state the slide shows
+# beside them, and carry the folder name; both go.
+_GRAFANA_PREFIX = re.compile(r"^\W*\[(firing(:\d+)?|resolved)\]\s*", re.I)
+
+
+def _alert_title(title) -> str:
+    t = _GRAFANA_PREFIX.sub("", str(title or "Alert")).replace(" Homelab alerts", "").strip()
+    return _clip(t or "Alert", 100)
 
 
 def _clip(text, n: int) -> str:
@@ -707,7 +715,7 @@ def _alert_items(incidents: list[dict] | None, alerts: list[dict], since: float)
             tri = inc.get("triage") or {}
             status = inc.get("status") or "open"
             items.append((text.lower(), {
-                "title": _clip(inc.get("title") or "Alert", 100), "state": inc.get("state") or "firing",
+                "title": _alert_title(inc.get("title")), "state": inc.get("state") or "firing",
                 "first": inc.get("first_epoch") or last, "last": last, "back": back,
                 "count": int(inc.get("failures") or inc.get("count") or 1),
                 "review": None if status == "open" else status, "note": _clip(tri.get("note"), 160) or None,
@@ -724,7 +732,7 @@ def _alert_items(incidents: list[dict] | None, alerts: list[dict], since: float)
             t, it = folded[title]
             folded[title] = (f"{t} {text}", {**it, "last": ep, "count": it["count"] + 1})
         else:
-            folded[title] = (text, {"title": _clip(title, 100), "first": ep, "last": ep, "back": None, "count": 1,
+            folded[title] = (text, {"title": _alert_title(title), "first": ep, "last": ep, "back": None, "count": 1,
                                     "review": None, "note": None,
                                     "state": "recovered" if _RECOVERED_WORDS.search(title) else "alert"})
     return list(folded.values())
