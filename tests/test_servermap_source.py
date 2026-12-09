@@ -131,6 +131,13 @@ class AlertLists(unittest.TestCase):
         self.assertEqual(len(ntfy[0]["title"]), 100)
         self.assertNotIn("example.com", json.dumps(self.d))   # who reviewed an alert stays on the control page
 
+    def test_namespace_label_wins_over_text_matches(self):
+        g = {"incidents": [incident("k3s pod restarting repeatedly", "recovered", 100,
+                                    message="Labels:\n - container = plex-agent\n - namespace = tasks")]}
+        lists = {ns["name"]: ns.get("alertList") for ns in server.map_payload(RAW, None, {"at": NOW}, NOW, g)["namespaces"]}
+        self.assertEqual(len(lists["tasks"]), 1)
+        self.assertFalse(lists.get("plex"))
+
     def test_grafana_state_prefix_dropped(self):
         g = {"incidents": [incident("\U0001f6a8 [FIRING:2] k3s pod restarting repeatedly Homelab alerts (critical)", "recovered",
                                     100, message="namespace = tasks")]}

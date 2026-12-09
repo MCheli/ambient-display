@@ -684,6 +684,9 @@ _STATE_RANK = {"firing": 0, "alert": 1, "quiet": 1, "recovered": 2}
 _GRAFANA_PREFIX = re.compile(r"^\W*\[(firing(:\d+)?|resolved)\]\s*", re.I)
 
 
+_NS_LABEL = re.compile(r"\bnamespace\s*[=:]\s*([a-z0-9][a-z0-9-]*)")
+
+
 def _alert_title(title) -> str:
     t = _GRAFANA_PREFIX.sub("", str(title or "Alert")).replace(" Homelab alerts", "").strip()
     return _clip(t or "Alert", 100)
@@ -742,9 +745,13 @@ def _alert_lists(items: list[tuple[str, dict]], names: dict[str, set[str]]) -> d
     """namespace -> its alerts, still firing first, then newest: an alert belongs to every namespace whose name, app
     or workload it names as a whole word (ntfy alerts carry no namespace)."""
     out: dict[str, list[dict]] = {}
+    # A Grafana alert names its namespace as a label; then it belongs there alone, not to every namespace its
+    # text happens to mention (its "grafana" source tag would otherwise put it under the grafana namespace too).
+    labelled = [{m for m in _NS_LABEL.findall(text)} for text, _ in items]
     for ns, words in names.items():
         pats = _ns_patterns(words)
-        hits = [it for text, it in items if any(p.search(text) for p in pats)]
+        hits = [it for (text, it), own in zip(items, labelled)
+                if (ns in own if own else any(p.search(text) for p in pats))]
         if hits:
             out[ns] = sorted(hits, key=lambda it: (_STATE_RANK.get(it["state"], 1), -it["last"]))
     return out
