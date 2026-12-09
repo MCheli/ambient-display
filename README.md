@@ -9,6 +9,10 @@ Why not a real screen saver: the WebViewScreenSaver Homebrew cask was disabled o
 ![To do](docs/slide-tasks.png)
 ![Around the house](docs/slide-presence.png)
 ![Server](docs/slide-server.png)
+![Cluster map](docs/screenshots/servermap-memory.png)
+![Cluster 3D](docs/screenshots/server3d-overview.png)
+
+More: [Cluster map, Health mode](docs/screenshots/servermap-health.png), [Since deploy mode](docs/screenshots/servermap-deploy.png), [Cluster 3D tracking a namespace](docs/screenshots/server3d-namespace.png), [Since deploy colour](docs/screenshots/server3d-deploy.png) (all with sample data).
 
 ## What it shows
 
@@ -25,6 +29,8 @@ A slideshow. Slides, their order and timing live in `config/slides.json`; edits 
 | `presence` | `ha-timeline` | `ha_timeline` | 12 h timeline of the 3 door locks, 5 motion sensors and 6 room-occupancy sensors (same set as HA's Monitoring → History view), night shaded, current state and activity count per row |
 | `money` | `money` | `money` | Tallied: this month's running spending total against last month's, and last week's recap (spent vs 4-week average, top categories, largest purchases). Spending only: net worth and income are dropped server-side |
 | `server` | `server` | `server` | 83rr-poweredge from Prometheus: CPU, memory, containers, network, 3 h load average (1/5/15 min) and network charts at 1-minute resolution, disks, busiest containers (a calmer take on Grafana's Infrastructure Overview) |
+| `servermap` | `servermap` | `servermap` | The 83rr control page's Map tab for the wall: one hexagon per pod, grouped by namespace in its honeycomb, cycling every `modeSeconds` (6) through its colour modes (Memory, CPU, Network, Health, Restarts, Since deploy) with the fills cross-fading. Big mode name, explanation and heat legend; side list of the top pods for the mode, the top one outlined in white. `?mode=<key>` pins a mode |
+| `server3d` | `server3d` | `servermap` | **Experimental** "Jurassic Park" take on the same pods: hexagonal 3D columns on a grid floor, the camera drifting between namespaces (trouble first, an overview every fifth stop, `focusSeconds` 9 each), a terminal-style HUD with totals and what everything means. Height = memory (log); colour cycles every `colourSeconds` (12) through CPU, Health, Network, Since deploy; a pulsing ring at a column's foot = restarts (faster = more); a light beam = not ready (amber) or failing (red); a spinning ◆ = alerts naming the namespace in the last 24 h; a glow = top of the colour scale. three.js r170 is vendored in `web/vendor/three` (MIT). Instanced draws, pixel ratio capped at 1.5, render loop stopped when the slide isn't on screen or the page is hidden, everything disposed when the slide goes. `?t=<seconds>` freezes the timeline at that point. Keep this or Cluster map and disable the other |
 | `status` | `status` | `status` | Home Assistant tiles and homelab health. **Disabled**; set `"enabled": true` to add it |
 
 **Space skips to the next slide** without closing the display: the page posts each Space to `/api/key`, and `idle_kiosk.py` ignores input that lines up with the last reported Space. Any other key, the mouse, or a Space typed into another app still closes it.
@@ -53,6 +59,7 @@ idle_kiosk.py (Chrome kiosk after 2 idle min) ──> http://127.0.0.1:8765/  (w
                                                      └── slides/<type>.js     one file per slide look
 probe-homelab.sh (every 15 min) ──> ~/Library/Caches/ambient-display/homelab.txt ──> status source
 probe-metrics.sh (every minute) ──> ~/Library/Caches/ambient-display/metrics/*.json ──> server source
+  └─ probe-map.sh (twice a minute) ──> metrics/control-*.json ──> servermap source
 ```
 
 `server.py` (Python 3, stdlib plus `icalendar`, `recurring-ical-events`, `websocket-client` in `.venv`, pinned in `requirements.txt`) has one function per data source in `SOURCES`, each with a cache TTL. A background thread keeps every enabled slide's data warm so slide changes never wait (a pass every 15 s refetches whatever is past its TTL, so data on screen is at most TTL + 15 s old; To do uses 30 s, so an item an agent adds shows within 45 s).
@@ -67,13 +74,14 @@ probe-metrics.sh (every minute) ──> ~/Library/Caches/ambient-display/metrics
 | `ha_timeline` | Home Assistant `/api/history/period`, merged into state spans per entity. Options: `hours`, `nightShading`, `groups: [{label, activeLabel, words?, rows: [{entity, label}]}]`; colored = on / unlocked / home |
 | `money` | money.markcheli.com `/api/v1/recap/month-pace` and `/recap/weekly`, read-only key "ambient-display" (`op://Agents/Tallied API key/credential`) |
 | `server` | Prometheus query results left by `probe-metrics.sh` (login: Keychain item `ambient-display-prometheus`, a copy of 1Password Agents/"PowerEdge Basic Auth"; re-copy with `./install.sh --prometheus-login`) |
+| `servermap` | The 83rr control page's read-only JSON on the LAN (no login): `/api/map` (the Map tab's data), plus `/api/alerts` for per-namespace alert counts (alerts in the last 24 h whose text names the namespace, one of its apps or workloads). `probe-map.sh`, started by `probe-metrics.sh`, fetches it twice a minute from `https://server.ops.markcheli.com` (the NodePort `http://192.168.1.179:30220` if that fails) into `metrics/control-*.json`; `map_payload()` in `server.py` cuts it down to health and the numbers per pod (no images, links or specs). A failed probe keeps the last good files: the slides show them marked stale once they're over 150 s old. Both cluster slides use it; `?fixture=1` gives clearly fake sample data (38 namespaces, every state) |
 | `knowledge` | No fetch: just the iframe address `https://knowledge.markcheli.com/ambient#key=…` with the key from `op://Agents/Ambient Knowledge Key/credential` in the URL **fragment** (never a query string: a fragment is never sent to any server; the page reads it, keeps it in sessionStorage and sends it as an `X-API-Key` header). The address only ever travels from this server to the page over 127.0.0.1. While the item doesn't exist the slide is left out of `/api/config` (`REQUIRES` in `server.py`), one line is logged, and nothing shows on screen. **The knowledge server must allow framing from the display page's origin, `http://127.0.0.1:8765`**: today it sends `X-Frame-Options: DENY` and a CSP with `frame-ancestors 'none'` for `/ambient`, so it needs `KNOWLEDGE_AMBIENT_FRAME_ANCESTORS=http://127.0.0.1:8765` (CSP `frame-ancestors http://127.0.0.1:8765`) and the `X-Frame-Options` header left off `/ambient`; until then the frame shows Chrome's "refused to connect" page |
 | `status` | Home Assistant `/api/states`, Uptime Kuma public status page, and the probe file (containers, last backup, `/storage`) |
 | weather | Open-Meteo, fetched by the page itself (no key) |
 
 Secrets come from the read-only 1Password service account (token in the login Keychain item `OP_SERVICE_ACCOUNT_TOKEN`), stay in memory and are never logged. A failing source only blanks its own slide.
 
-**Why the probes are separate:** the Mac mini is on the home LAN, but macOS Local Network privacy refuses LAN connections (anything resolving to 192.168.x, including `*.ops.markcheli.com`) from the launchd-run Homebrew Python and anything it spawns ("No route to host"), even with both "Python" entries switched on in Settings → Privacy & Security → Local Network (tested 2026-10-30 with three different Pythons). Apple-signed tools started by launchd itself (`/usr/bin/ssh`, `/usr/bin/curl`) are exempt. So LAN fetches run in their own LaunchAgents (`probe-homelab.sh`, `probe-metrics.sh`) and leave files for the server; everything reached through Cloudflare (Home Assistant, tasks, Tallied) is fetched by the server directly.
+**Why the probes are separate:** the Mac mini is on the home LAN, but macOS Local Network privacy refuses LAN connections (anything resolving to 192.168.x, including `*.ops.markcheli.com`) from the launchd-run Homebrew Python and anything it spawns ("No route to host"), even with both "Python" entries switched on in Settings → Privacy & Security → Local Network (tested 2026-10-30 with three different Pythons). Apple-signed tools started by launchd itself (`/usr/bin/ssh`, `/usr/bin/curl`) are exempt. So LAN fetches run in their own LaunchAgents (`probe-homelab.sh`, `probe-metrics.sh` and the `probe-map.sh` it starts) and leave files for the server; everything reached through Cloudflare (Home Assistant, tasks, Tallied) is fetched by the server directly.
 
 ## Changing the slideshow
 
@@ -82,7 +90,7 @@ Secrets come from the read-only 1Password service account (token in the login Ke
 - **A new kind of slide:** add `web/slides/<type>.js` exporting `render(el, data, slide)` (return `{ tick }` for a per-second update), and if it needs new data, add a function to `SOURCES` in `server.py` and restart the server (`launchctl kickstart -k gui/$(id -u)/com.markcheli.ambient-display`). A slide that needs a secret that may not exist yet goes in `REQUIRES` so it skips itself instead of showing an error.
 - **Something that should stay alive between showings** (the knowledge iframe): the engine builds a fresh layer per showing and removes the old one, and moving an iframe reloads it, so keep the element beside the layers in `#stage` (`el.parentElement`) and show or hide it with the layer; `web/slides/knowledge.js` shows how.
 - **Preview one slide:** `http://127.0.0.1:8765/?slide=<id>` (no fade). Render it headless at the monitor's size with Chrome `--headless=new --window-size=2560,1440 --screenshot=out.png`.
-- **Preview with sample data:** add `&fixture=1` (`http://127.0.0.1:8765/?slide=tasks&fixture=1`). The server answers from `FIXTURES` in `server.py` instead of the real source: clearly fake "Sample: …" items covering every state (short list, agent statuses, an overflowing list, an empty quadrant), with the subtitle "Sample data". Only the To do slide has a fixture so far. Use this, never the live slide, for any screenshot of To do. Privacy mode still hides the slide, fixture or not.
+- **Preview with sample data:** add `&fixture=1` (`http://127.0.0.1:8765/?slide=tasks&fixture=1`). The server answers from `FIXTURES` in `server.py` instead of the real source: clearly fake "Sample: …" items covering every state (short list, agent statuses, an overflowing list, an empty quadrant), with the subtitle "Sample data". To do and the two cluster slides have fixtures. Use this, never the live slide, for any screenshot of To do. Privacy mode still hides the slide, fixture or not.
 
 - **Check the real screen:** `.venv/bin/python check_kiosk.py` opens the kiosk window (if it isn't up), reads the slideshow state and any JavaScript errors through Chrome's local debugging port (127.0.0.1:9223), and closes it again. Run `node --check` on changed `.js` files first; a syntax error blanks the whole display.
 
@@ -94,7 +102,7 @@ Secrets come from the read-only 1Password service account (token in the login Ke
 cd ~/repos/ambient-display && .venv/bin/python server.py        # foreground
 open http://127.0.0.1:8765/                                      # preview
 open "http://127.0.0.1:8765/?slide=3"                           # preview a rotating slide
-.venv/bin/python -m unittest discover -s tests                   # idle watcher (fake clock, nothing opens), privacy and status, To do and Knowledge sources
+.venv/bin/python -m unittest discover -s tests                   # idle watcher (fake clock, nothing opens), privacy and status, To do, Knowledge and cluster-map sources (plus the node tests for the slides)
 ```
 
 As login items: `./install.sh` loads `launchd/com.markcheli.ambient-display.plist` (server), `launchd/com.markcheli.ambient-kiosk.plist` (idle watcher), `launchd/com.markcheli.ambient-menubar.plist` (menu bar icon), `launchd/com.markcheli.ambient-probe.plist` (homelab probe, every 15 min) and `launchd/com.markcheli.ambient-metrics.plist` (Prometheus, every minute), logs in `~/Library/Logs/ambient-display/`. `./install.sh --uninstall` removes them. Change the idle delay with `AMBIENT_IDLE_MINUTES` in the kiosk plist.

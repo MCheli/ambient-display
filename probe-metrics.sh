@@ -14,6 +14,9 @@
 set -u
 dir="${AMBIENT_METRICS_DIR:-$HOME/Library/Caches/ambient-display/metrics}"
 mkdir -p "$dir"
+# The hexagon slides' cluster map (control page JSON, no login) in parallel; waited for at the end.
+/bin/zsh "${0:A:h}/probe-map.sh" &
+mappid=$!
 url="https://prometheus.ops.markcheli.com/api/v1"
 item=ambient-display-prometheus
 user=$(/usr/bin/security find-generic-password -s $item 2>/dev/null | /usr/bin/sed -n 's/.*"acct"<blob>="\(.*\)"/\1/p')
@@ -64,3 +67,4 @@ fetch() {  # name endpoint query [extra curl args...]
 for k in ${(k)instant}; do fetch $k query "${instant[$k]}"; done
 for k in ${(k)range}; do fetch $k query_range "${range[$k]}" --data-urlencode "start=$start" --data-urlencode "end=$end" --data-urlencode "step=60"; done
 print "{\"at\": $(date +%s), \"failed\": $fail}" > "$dir/_status.json"
+wait $mappid

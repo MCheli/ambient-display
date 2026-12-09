@@ -223,6 +223,31 @@
       "enabled": true
     },
     {
+      "id": "servermap",
+      "type": "servermap",
+      "title": "Cluster map",
+      "subtitle": "83rr-poweredge",
+      "source": "servermap",
+      "seconds": 36,
+      "enabled": true,
+      "options": {
+        "modeSeconds": 6
+      }
+    },
+    {
+      "id": "server3d",
+      "type": "server3d",
+      "title": "Cluster 3D",
+      "source": "servermap",
+      "seconds": 60,
+      "enabled": true,
+      "_note": "Experimental (Jurassic Park look): the same pods as 3D hexagonal columns. Pick this or Cluster map later and disable the other.",
+      "options": {
+        "colourSeconds": 12,
+        "focusSeconds": 9
+      }
+    },
+    {
       "id": "status",
       "type": "status",
       "title": "Home & homelab",
