@@ -260,11 +260,14 @@ class FixtureAndConfig(unittest.TestCase):
         self.assertIs(server.FIXTURES["servermap"], server.fixture_servermap)
 
     def test_both_slides_follow_the_server_slide(self):
-        ids = [s["id"] for s in json.loads(server.CONFIG.read_text())["slides"]]
+        slides = json.loads(server.CONFIG.read_text())["slides"]
+        ids = [s["id"] for s in slides]
         i = ids.index("server")
         self.assertEqual(ids[i + 1:i + 3], ["servermap", "server3d"])
-        for s in json.loads(server.CONFIG.read_text())["slides"][i + 1:i + 3]:
-            self.assertEqual(s["source"], "servermap")
+        flat, c3d = slides[i + 1:i + 3]
+        self.assertEqual(flat["source"], "servermap")
+        self.assertEqual((c3d["type"], c3d["source"]), ("control3d", "control3d"))
+        for s in (flat, c3d):
             self.assertTrue((ROOT / "web" / "slides" / f"{s['type']}.js").exists())
 
     def test_only_the_3d_slide_is_in_rotation(self):
@@ -272,20 +275,33 @@ class FixtureAndConfig(unittest.TestCase):
         self.assertIs(slides["servermap"]["enabled"], False)   # kept, but off by default
         self.assertIs(slides["server3d"]["enabled"], True)
 
-    def test_three_is_vendored(self):
-        self.assertTrue((ROOT / "web" / "vendor" / "three" / "three.module.min.js").stat().st_size > 100_000)
-        self.assertIn("MIT", (ROOT / "web" / "vendor" / "three" / "LICENSE").read_text())
+    def test_cluster_3d_is_the_control_page(self):
+        """The 3D code lives in 83rr-control: the slide is its kiosk page, and no copy of three.js is left here."""
+        fn, _ = server.SOURCES["control3d"]
+        self.assertEqual(fn({}), {"src": "https://server.ops.markcheli.com/?view=3d&kiosk=1"})
+        self.assertEqual(fn({"url": "https://x.example/?kiosk=1"}), {"src": "https://x.example/?kiosk=1"})
+        slide = next(s for s in json.loads(server.CONFIG.read_text())["slides"] if s["id"] == "server3d")
+        self.assertEqual(fn(slide["options"])["src"], server.CONTROL3D_URL)
+        self.assertFalse((ROOT / "web" / "vendor" / "three").exists())
+        self.assertFalse((ROOT / "web" / "slides" / "server3d.js").exists())
 
 
 class SlideScript(unittest.TestCase):
-    """web/hexmap.js under node (tests/hexmap.test.mjs). Skipped when node isn't installed."""
+    """web/hexmap.js and web/slides/control3d.js under node (tests/hexmap.test.mjs, tests/control3d_slide.test.mjs).
+    Skipped when node isn't installed."""
 
-    def test_hexmap(self):
+    def run_node(self, name):
         node = shutil.which("node") or next((p for p in ("/opt/homebrew/bin/node", "/usr/local/bin/node") if Path(p).exists()), None)
         if not node:
             self.skipTest("node not installed")
-        r = subprocess.run([node, "--test", str(ROOT / "tests" / "hexmap.test.mjs")], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([node, "--test", str(ROOT / "tests" / name)], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_hexmap(self):
+        self.run_node("hexmap.test.mjs")
+
+    def test_control3d(self):
+        self.run_node("control3d_slide.test.mjs")
 
 
 if __name__ == "__main__":

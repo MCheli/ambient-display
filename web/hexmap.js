@@ -1,6 +1,6 @@
-// Shared by the two cluster slides (servermap.js flat, server3d.js 3D): the 83rr control page's honeycomb, ported
-// from its frontend (utils/honeycomb.ts and components/ClusterMap.vue in ~/repos/83rr-control) so both draw the
-// same hexagons with the same colours. Pure functions only (node runs them in tests/hexmap.test.mjs).
+// The flat Cluster map slide's (servermap.js) honeycomb: the 83rr control page's, ported from its frontend
+// (utils/honeycomb.ts and components/ClusterMap.vue in ~/repos/83rr-control) so it draws the same hexagons with the
+// same colours. (Cluster 3D is the control page itself in an iframe since 1.6.0: slides/control3d.js.) Pure functions only (node runs them in tests/hexmap.test.mjs).
 // Data: source "servermap" (server.py map_payload): namespaces [{name, apps, alerts, pods: [{uid, name, workload,
 // health, status, restarts, bootRestart, restarting, mem, cpu, net, hostNet, deployAge, deployedAt, job}]}], boot
 // {at, settle}, totals. `restarting` is the control page's flag (a back-off now or a restart in the last hour, not the
@@ -94,29 +94,8 @@ export function valueAt(t, s) {
   return Math.exp(Math.log(s.lo) + u * (Math.log(s.hi) - Math.log(s.lo))) - s.shift;
 }
 
-// ------------------------------------------------------------------ rings (utils/map3d.ts on the control page)
-// A rollout this recent gets the slow teal "just deployed" ring.
-export const DEPLOY_RING_S = 30 * 60;
-
 /** Restarts that count in the Restarts colour: the restart a node reboot caused is left out (never below 0). */
 export const countedRestarts = p => Math.max(0, (p.restarts || 0) - (p.bootRestart ? 1 : 0));
-
-/** Rolled out in the last 30 min. Not a finished Job, and not something the node boot recreated: anything created
- * inside the boot window (boot.at .. + boot.settle s) is skipped, as the map can't tell an image change there. */
-export function recentlyDeployed(p, boot) {
-  const age = p.deployAge;
-  if (age == null || age < 0 || age > DEPLOY_RING_S || p.job || p.health === "done") return false;
-  const bootAt = boot?.at ? Date.parse(boot.at) : NaN, at = p.deployedAt ? Date.parse(p.deployedAt) : NaN;
-  if (Number.isFinite(bootAt)) {
-    if (!Number.isFinite(at)) return false;
-    if (at >= bootAt && at <= bootAt + (boot.settle ?? 900) * 1000) return false;
-  }
-  return true;
-}
-
-/** The ring at a pod's foot, the same in every colour mode; healthy, settled pods have none. "restarting": red, fast
- * (the control page's `restarting`); "deployed": one slow teal ring (recentlyDeployed). Beams and ◆ need no ring. */
-export const ringKind = (p, boot) => p.restarting ? "restarting" : recentlyDeployed(p, boot) ? "deployed" : null;
 
 // ------------------------------------------------------------------ values (ClusterMap.vue)
 export function valueOf(p, m) {
@@ -238,36 +217,6 @@ export function pack(namespaces, size, width, opts = {}) {
     y += rowH + gapY;
   }
   return { clusters, width, height: Math.max(0, y - gapY) };
-}
-
-/** 3D slide: the honeycomb packed with hexagon radius 1 into roughly a 4:3 field, centred on the origin (x, z). */
-export function worldLayout(namespaces) {
-  const opts = { gapX: 1.6, gapY: 1.6, captionH: 0.6, textWidth: name => Math.min(6, name.length * 0.32) };
-  let best = null;
-  for (let w = 16; w <= 140; w += 2) {
-    const p = pack(namespaces, 1, w, opts);
-    const score = Math.abs(Math.log((p.height || 1) / w / 0.75));
-    if (!best || score < best.score) best = { ...p, score };
-  }
-  const ox = best.width / 2, oz = best.height / 2;
-  return {
-    width: best.width, height: best.height,
-    clusters: best.clusters.map(c => {
-      const cells = c.cells.map(cell => ({ pod: cell.pod, x: cell.cx - ox, z: cell.cy - oz }));
-      const x = cells.reduce((s, q) => s + q.x, 0) / cells.length, z = cells.reduce((s, q) => s + q.z, 0) / cells.length;
-      const radius = Math.max(1.2, ...cells.map(q => Math.hypot(q.x - x, q.z - z) + 1));
-      return { ns: c.ns, cells, x, z, radius };
-    }),
-  };
-}
-
-/** 3D slide camera stops in order of interest: trouble first (failing, not ready, alerts), then biggest by memory. */
-export function cameraStops(clusters) {
-  const score = c => {
-    const bad = c.ns.pods.filter(p => p.health === "bad").length, warn = c.ns.pods.filter(p => p.health === "warn").length;
-    return bad * 1e15 + warn * 1e14 + (c.ns.alerts || 0) * 1e13 + c.ns.pods.reduce((s, p) => s + (p.mem || 0), 0);
-  };
-  return [...clusters].sort((a, b) => score(b) - score(a));
 }
 
 /** The biggest hexagon size whose packed honeycomb fits in width x height. `opts(size)` gives pack()'s options. */

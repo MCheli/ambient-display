@@ -3,8 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spiral, cellCenter, makeScale, position, valueAt, rampColor, HEAT, STATUS, NO_DATA, hexToRgb, tileRgb, scaleFor,
-  ranked, pack, fit, fmt, glows, worldLayout, cameraStops, sortedNamespaces, ringKind, recentlyDeployed, countedRestarts,
-  valueOf, DEPLOY_RING_S } from "../web/hexmap.js";
+  ranked, pack, fit, fmt, glows, sortedNamespaces, countedRestarts, valueOf } from "../web/hexmap.js";
 
 const pod = (name, o = {}) => ({ uid: name, name, workload: name, health: "ok", restarts: 0, mem: 1e8, cpu: 0.1, net: 1e3, hostNet: false, deployAge: 3600, ...o });
 const DATA = { namespaces: [
@@ -67,44 +66,6 @@ test("pack: biggest namespace first, nothing overlaps, rows fit the width", () =
   }
   const f = fit(ns, 800, 300, () => ({ captionH: 10 }));
   assert.ok(f.height <= 300 && f.size > 10);
-});
-
-test("3D layout: centred, and the camera visits trouble first", () => {
-  const w = worldLayout(sortedNamespaces(DATA));
-  const xs = w.clusters.flatMap(c => c.cells.map(q => q.x));
-  assert.ok(Math.abs(Math.min(...xs) + Math.max(...xs)) < w.width);
-  assert.equal(w.clusters.flatMap(c => c.cells).length, 5);
-  assert.deepEqual(cameraStops(w.clusters).map(c => c.ns.name), ["big", "x", "plex"]);
-});
-
-// Rings (as on the control page, utils/map3d.ts): Dec 9 2026, node booted 12:41:51, map read at 18:19.
-const BOOT = { at: "2026-12-09T12:41:51Z", settle: 900 };
-const at = (iso, now = "2026-12-09T18:19:00Z") => ({ deployedAt: iso, deployAge: Math.round((Date.parse(now) - Date.parse(iso)) / 1000) });
-const settled = pod("ntfy", { restarts: 1, bootRestart: true, restarting: false, ...at("2026-12-07T14:12:22Z") });
-
-test("rings: none on a healthy pod, whatever restarted at the boot", () => {
-  assert.equal(ringKind(settled, BOOT), null);
-  assert.equal(ringKind({ ...settled, restarts: 3 }, BOOT), null);
-  assert.equal(ringKind(pod("old"), null), null);   // no restarting field, an hour since deploy
-});
-
-test("rings: restarting now is red, also when just deployed", () => {
-  assert.equal(ringKind({ ...settled, restarts: 7, bootRestart: false, restarting: true }, BOOT), "restarting");
-  assert.equal(ringKind({ ...settled, restarting: true, ...at("2026-12-09T18:10:00Z") }, BOOT), "restarting");
-});
-
-test("rings: a rollout in the last 30 minutes is teal", () => {
-  const fresh = { ...settled, restarts: 0, bootRestart: false, ...at("2026-12-09T17:52:22Z") };
-  assert.equal(ringKind(fresh, BOOT), "deployed");
-  assert.equal(recentlyDeployed({ ...fresh, deployAge: DEPLOY_RING_S + 1 }, BOOT), false);
-  assert.equal(recentlyDeployed(fresh, null), true);
-});
-
-test("rings: pods the reboot recreated and Job runs are not deploys", () => {
-  assert.equal(ringKind({ ...settled, ...at("2026-12-09T12:44:00Z", "2026-12-09T12:59:00Z") }, BOOT), null);
-  assert.equal(ringKind({ ...settled, ...at("2026-12-09T12:58:00Z", "2026-12-09T13:10:00Z") }, BOOT), "deployed");
-  assert.equal(ringKind(pod("dump", { job: true, health: "done", ...at("2026-12-09T18:00:00Z") }), BOOT), null);
-  assert.equal(recentlyDeployed(pod("x", { deployAge: 60 }), BOOT), false);   // boot known, deploy time not
 });
 
 test("Restarts colour leaves out the restart a boot caused", () => {
