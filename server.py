@@ -29,6 +29,7 @@ import datetime as dt
 import http.server
 import json
 import logging
+import math
 import os
 import re
 import socketserver
@@ -656,6 +657,131 @@ def src_server(opts: dict) -> dict:
     }
 
 
+CONTROL_STALE_S = 150    # the map probe writes every 30 s; older than this shows "stale" on the slides
+ALERT_WINDOW_S = 24 * 3600
+
+
+def _alert_counts(alerts: list[dict], names: dict[str, set[str]], since: float) -> dict[str, int]:
+    """namespace -> how many alerts in the window mention it (its name, an app or a workload in it, as a whole word).
+    ntfy alerts aren't tagged with a namespace, so a mention is the best link there is."""
+    out: dict[str, int] = {}
+    texts = [" ".join([str(a.get("title") or ""), str(a.get("message") or ""), " ".join(map(str, a.get("tags") or []))]).lower()
+             for a in alerts if (a.get("epoch") or 0) >= since]
+    for ns, words in names.items():
+        pats = [re.compile(rf"(?<![\w-]){re.escape(w.lower())}(?![\w-])") for w in words if len(w) >= 3]
+        n = sum(1 for t in texts if any(p.search(t) for p in pats))
+        if n:
+            out[ns] = n
+    return out
+
+
+def map_payload(raw: dict, alerts: dict | None, status: dict, now_ts: float) -> dict:
+    """The control page's /api/map, cut down to what the hexagon slides draw: per pod its health and the numbers
+    behind each colour mode, per namespace its alerts in the last 24 h, plus totals. No pod specs, images or URLs."""
+    alert_list = (alerts or {}).get("alerts") or []
+    since = now_ts - ALERT_WINDOW_S
+    namespaces, names = [], {}
+    for ns in raw.get("namespaces") or []:
+        pods = []
+        for p in ns.get("pods") or []:
+            rx, tx = p.get("net_rx_bytes_per_s"), p.get("net_tx_bytes_per_s")
+            pods.append({
+                "uid": p.get("uid") or f"{ns.get('name')}/{p.get('name')}", "name": p.get("name"),
+                "workload": "/".join((p.get("owner") or "").split("/")[1:]) or p.get("name"),
+                "app": p.get("app"), "health": p.get("health") or "warn", "status": p.get("status"),
+                "ready": p.get("ready"), "restarts": int(p.get("restarts") or 0),
+                "mem": p.get("memory_bytes"), "cpu": p.get("cpu_cores"),
+                "net": None if rx is None and tx is None else (rx or 0) + (tx or 0),
+                "hostNet": bool(p.get("host_network")), "deployAge": p.get("deploy_age_seconds"),
+            })
+        names[ns.get("name")] = {ns.get("name") or "", *(ns.get("apps") or []), *(p["workload"] for p in pods)}
+        namespaces.append({"name": ns.get("name"), "apps": ns.get("apps") or [], "mem": ns.get("memory_bytes"),
+                           "cpu": ns.get("cpu_cores"), "pods": pods})
+    per_ns = _alert_counts(alert_list, names, since)
+    for ns in namespaces:
+        ns["alerts"] = per_ns.get(ns["name"], 0)
+    every = [p for ns in namespaces for p in ns["pods"]]
+    recent = [a for a in alert_list if (a.get("epoch") or 0) >= since]
+    at = status.get("at") or 0
+    notes = [f"{k}: {'unavailable' if not v.get('available') else 'last good data'}"
+             for k, v in (raw.get("sources") or {}).items() if isinstance(v, dict) and (not v.get("available") or v.get("stale"))]
+    return {
+        "at": at, "age": round(now_ts - at) if at else None,
+        "stale": bool(status.get("error")) or now_ts - at > CONTROL_STALE_S, "error": status.get("error"),
+        "metricsAvailable": bool(raw.get("metrics_available")), "notes": notes,
+        "totals": {
+            "pods": len(every), "namespaces": len(namespaces),
+            "mem": sum(p["mem"] or 0 for p in every), "cpu": sum(p["cpu"] or 0 for p in every),
+            "restarts": sum(p["restarts"] for p in every),
+            "health": {h: sum(1 for p in every if p["health"] == h) for h in ("ok", "warn", "bad", "done")},
+            "alerts24h": len(recent), "alertsHigh24h": sum(1 for a in recent if (a.get("priority") or 3) >= 4),
+        },
+        "namespaces": namespaces,
+    }
+
+
+def src_servermap(opts: dict) -> dict:
+    """The 83rr control page's cluster map (one hexagon per pod, grouped by namespace) for the "servermap" and
+    "server3d" slides, from the files probe-map.sh leaves in METRICS every 30 s. The files outlive a failed probe,
+    so the slides keep the last good map and say it's stale."""
+    try:
+        raw = json.loads((METRICS / "control-map.json").read_text())
+    except FileNotFoundError:
+        raise RuntimeError("map probe has not run yet")
+    def optional(name):
+        try:
+            return json.loads((METRICS / name).read_text())
+        except (OSError, ValueError):
+            return {}
+    status = optional("_control.json") or {"at": (METRICS / "control-map.json").stat().st_mtime}
+    return map_payload(raw, optional("control-alerts.json"), status, time.time())
+
+
+def fixture_servermap(opts: dict) -> dict:
+    """Clearly fake cluster map for previews and screenshots (`?fixture=1`): about 60 pods in 38 namespaces like the
+    real one, every health state, restarts, a host-network pod and alerts, with fixed random numbers."""
+    import random
+    rnd = random.Random(83)
+    groups = {"monitoring": ["prometheus", "grafana", "loki", "alertmanager", "node-exporter", "kube-state-metrics"],
+              "kube-system": ["coredns", "traefik", "metrics-server", "local-path-provisioner", "svclb-traefik"],
+              "argocd": ["argocd-server", "argocd-repo-server", "argocd-application-controller"],
+              "logging": ["opensearch", "opensearch-dashboards", "fluent-bit"],
+              "deptrack": ["deptrack-apiserver", "deptrack-frontend", "deptrack-postgres"],
+              "control": ["control-page", "control-actions"], "knowledge": ["knowledge", "knowledge-db"],
+              "tallied": ["tallied", "tallied-db"], "seafile": ["seafile", "seafile-db"], "tasks": ["tasks", "tasks-db"]}
+    for name in ["ntfy", "plex", "registry", "uptime-kuma", "home-assistant", "cookbook", "website", "rigready",
+                 "mqtt", "zigbee2mqtt", "vaultwarden", "immich", "paperless", "jellyfin", "sonarr", "radarr",
+                 "prowlarr", "basic-memory", "cert-manager", "sealed-secrets", "backup", "speedtest", "ollama",
+                 "wiki", "n8n", "minio", "cloudflared", "renovate"]:
+        groups[name] = [name] + ([f"{name}-worker"] if rnd.random() < .12 else [])
+    namespaces = []
+    for ns, workloads in groups.items():
+        pods = []
+        for w in workloads:
+            mem = math.exp(rnd.uniform(math.log(6e6), math.log(5e9)))
+            pods.append({"uid": f"sample-{ns}-{w}", "name": f"{w}-{rnd.randrange(16**5):05x}", "owner": f"Deployment/{w}",
+                         "app": ns, "health": "ok", "status": "Running", "ready": "1/1",
+                         "restarts": rnd.choice([0] * 12 + [1, 2, 3]), "memory_bytes": mem,
+                         "cpu_cores": math.exp(rnd.uniform(math.log(5e-4), math.log(1.8))),
+                         "net_rx_bytes_per_s": math.exp(rnd.uniform(math.log(50), math.log(2e6))),
+                         "net_tx_bytes_per_s": math.exp(rnd.uniform(math.log(50), math.log(1e6))),
+                         "host_network": w in ("plex", "registry"),
+                         "deploy_age_seconds": math.exp(rnd.uniform(math.log(600), math.log(40 * 86400)))})
+        namespaces.append({"name": ns, "apps": [ns], "pods": pods,
+                           "memory_bytes": sum(p["memory_bytes"] for p in pods), "cpu_cores": sum(p["cpu_cores"] for p in pods)})
+    by = {p["uid"]: p for ns in namespaces for p in ns["pods"]}
+    by["sample-tasks-tasks-db"].update(health="bad", status="CrashLoopBackOff", ready="0/1", restarts=14, memory_bytes=None, cpu_cores=None)
+    by["sample-immich-immich"].update(health="warn", status="ContainerCreating", ready="0/1", restarts=0)
+    by["sample-logging-opensearch"].update(health="warn", status="Running", ready="0/1", restarts=3)
+    by["sample-backup-backup"].update(health="done", status="Completed", ready="0/1", cpu_cores=None, net_rx_bytes_per_s=None, net_tx_bytes_per_s=None)
+    now_ts = time.time()
+    alerts = {"alerts": [{"title": "Sample: tasks-db is crash-looping", "message": "", "epoch": now_ts - 900, "priority": 4},
+                         {"title": "Sample: plex transcode queue high", "message": "", "epoch": now_ts - 7200, "priority": 3},
+                         {"title": "Sample: tasks backup slow", "message": "", "epoch": now_ts - 20000, "priority": 3}]}
+    raw = {"metrics_available": True, "sources": {}, "namespaces": namespaces}
+    return {**map_payload(raw, alerts, {"at": now_ts - 12}, now_ts), "fixture": True}
+
+
 # name -> (function, cache TTL seconds). What the screen shows can be up to TTL + WARM_EVERY old.
 SOURCES = {
     "calendar": (src_calendar, 300),
@@ -667,12 +793,14 @@ SOURCES = {
     "quote": (src_quote, 600),
     "onthisday": (src_onthisday, 600),
     "server": (src_server, 30),
+    "servermap": (src_servermap, 15),   # the hexagon slides (flat and 3D) share it; the probe writes every 30 s
     "knowledge": (src_knowledge, 3600),   # only an address; the key doesn't change
 }
 # Fake data per source for `GET /api/slide/<id>?fixture=1` (the page passes `?fixture=1` on). Never cached, never
 # fetched from anywhere, so a slide's look can be checked without real data on the screen or in a screenshot.
 FIXTURES = {
     "tasks": fixture_tasks,
+    "servermap": fixture_servermap,
 }
 
 
