@@ -3,7 +3,8 @@
 Everything lives as plain files in ~/Library/Application Support/ambient-display/ (AMBIENT_STATE_DIR overrides it,
 for tests), so each process works without the others and nothing new listens on a port:
 
-    state.json   {"privacy": bool}   written by the menu bar, read by the server on every use (privacy mode)
+    state.json   {"privacy": bool}   written by the menu bar, read by the server on every use (privacy mode; off
+                                     when the file is missing or unreadable, see PRIVACY_DEFAULT)
     kiosk.json   what the idle watcher is doing (showing or not, since when, last reason), plus a heartbeat
     show-now     a start request from the menu bar; the idle watcher consumes it and opens the display early
 
@@ -18,12 +19,23 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-STATE_DIR = Path(os.environ.get("AMBIENT_STATE_DIR") or Path.home() / "Library/Application Support/ambient-display")
-STATE = STATE_DIR / "state.json"
-KIOSK = STATE_DIR / "kiosk.json"
-SHOW_NOW = STATE_DIR / "show-now"
 SHOW_NOW_MAX_AGE_S = 30  # a start request older than this is stale (e.g. made while the watcher was down): ignored
 KIOSK_STALE_S = 90       # the watcher writes kiosk.json at least every 30 s; older than this = watcher not running
+PRIVACY_DEFAULT = False  # privacy mode until someone picks it in the menu bar (state.json missing, unreadable or silent)
+
+
+def use_dir(path) -> None:
+    """Point every state file at `path`. Tests call this after importing: AMBIENT_STATE_DIR only counts if it's set
+    before the first import of this module, and another test module may have imported it already (then the tests
+    wrote the real state.json, and the last one left privacy mode on, until 1.5.4)."""
+    global STATE_DIR, STATE, KIOSK, SHOW_NOW
+    STATE_DIR = Path(path)
+    STATE = STATE_DIR / "state.json"
+    KIOSK = STATE_DIR / "kiosk.json"
+    SHOW_NOW = STATE_DIR / "show-now"
+
+
+use_dir(os.environ.get("AMBIENT_STATE_DIR") or Path.home() / "Library/Application Support/ambient-display")
 
 
 def read_json(path: Path) -> dict:
@@ -44,7 +56,7 @@ def write_json(path: Path, obj: dict) -> None:
 
 # --------------------------------------------------------------- privacy ----
 def privacy_on() -> bool:
-    return bool(read_json(STATE).get("privacy", False))
+    return bool(read_json(STATE).get("privacy", PRIVACY_DEFAULT))
 
 
 def set_privacy(on: bool) -> None:

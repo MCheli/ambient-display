@@ -27,6 +27,7 @@ import ambient_state as st  # noqa: E402
 import server  # noqa: E402
 
 server.PORT = PORT   # another test module may have imported server first, with the real port; the Host check uses this
+st.use_dir(STATE)    # likewise ambient_state, with the real state dir: these tests would toggle the live display
 
 CONFIG = {"slides": [
     {"id": "calendar", "type": "calendar", "title": "Calendar", "source": "calendar", "enabled": True},
@@ -157,6 +158,42 @@ class Server(unittest.TestCase):
         for origin in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
             req = urllib.request.Request(BASE + "/api/key", data=b"", method="POST", headers={"Origin": origin})
             self.assertEqual(urllib.request.urlopen(req, timeout=5).status, 200, origin)
+
+
+class PrivacyDefault(unittest.TestCase):
+    """Privacy mode is off until someone turns it on, and only the menu bar's choice turns it on."""
+
+    def tearDown(self):
+        st.STATE.unlink(missing_ok=True)
+
+    def test_tests_never_touch_the_real_state(self):
+        self.assertEqual(st.STATE_DIR, Path(STATE))
+        self.assertNotIn("Application Support", str(st.STATE))
+
+    def test_off_without_a_state_file(self):
+        st.STATE.unlink(missing_ok=True)
+        self.assertFalse(st.privacy_on())
+
+    def test_off_with_an_unreadable_or_silent_state_file(self):
+        for text in ("", "{not json", "[]", "{}", '{"privacy_changed": 1}'):
+            st.STATE.write_text(text)
+            self.assertFalse(st.privacy_on(), text)
+
+    def test_choice_persists(self):
+        """state.json is the only memory: a restarted server or menu bar reads the same answer back."""
+        st.set_privacy(True)
+        self.assertTrue(json.loads(st.STATE.read_text())["privacy"])
+        self.assertTrue(st.privacy_on())
+        st.set_privacy(False)
+        self.assertFalse(json.loads(st.STATE.read_text())["privacy"])
+        self.assertFalse(st.privacy_on())
+
+    def test_page_and_knowledge_frame_default_off(self):
+        """No privacy default in the page: <html> carries no data-privacy until /api/config says so, privacyOn() is
+        only true for "1", and the knowledge frame gets privacy=1 only when it is on."""
+        web = Path(__file__).resolve().parent.parent / "web"
+        self.assertNotIn("data-privacy", (web / "index.html").read_text().split("<script", 1)[0])
+        self.assertIn('dataset.privacy === "1"', (web / "lib.js").read_text())
 
 
 class ShowRequest(unittest.TestCase):
