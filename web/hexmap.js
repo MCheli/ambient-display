@@ -2,8 +2,9 @@
 // from its frontend (utils/honeycomb.ts and components/ClusterMap.vue in ~/repos/83rr-control) so both draw the
 // same hexagons with the same colours. Pure functions only (node runs them in tests/hexmap.test.mjs).
 // Data: source "servermap" (server.py map_payload): namespaces [{name, apps, alerts, pods: [{uid, name, workload,
-// health, status, restarts, restarting, mem, cpu, net, hostNet, deployAge}]}], totals. `restarting` is the control
-// page's flag (a back-off now or a restart in the last hour, not the restarts a node boot causes).
+// health, status, restarts, bootRestart, restarting, mem, cpu, net, hostNet, deployAge, deployedAt, job}]}], boot
+// {at, settle}, totals. `restarting` is the control page's flag (a back-off now or a restart in the last hour, not the
+// restarts a node boot causes); `bootRestart` marks a pod whose last restart was the node booting.
 
 // Colour modes, in the control page's order, with its wording.
 export const MODES = [
@@ -11,7 +12,7 @@ export const MODES = [
   { key: "cpu", label: "CPU", what: "CPU used over the last 2 minutes, in cores. Brighter = busier." },
   { key: "network", label: "Network", what: "Traffic in + out over the last 2 minutes. Brighter = more traffic." },
   { key: "health", label: "Health", what: "Green = running and ready, amber = starting or not ready, red = crashing or failed." },
-  { key: "restarts", label: "Restarts", what: "How many times the pod's containers have restarted. Brighter = more restarts." },
+  { key: "restarts", label: "Restarts", what: "How many times the pod's containers have restarted, not counting the restart a node reboot caused. Brighter = more restarts." },
   { key: "deploy", label: "Since deploy", what: "Time since the running version was rolled out. Brighter = deployed more recently." },
 ];
 
@@ -93,9 +94,33 @@ export function valueAt(t, s) {
   return Math.exp(Math.log(s.lo) + u * (Math.log(s.hi) - Math.log(s.lo))) - s.shift;
 }
 
+// ------------------------------------------------------------------ rings (utils/map3d.ts on the control page)
+// A rollout this recent gets the slow teal "just deployed" ring.
+export const DEPLOY_RING_S = 30 * 60;
+
+/** Restarts that count in the Restarts colour: the restart a node reboot caused is left out (never below 0). */
+export const countedRestarts = p => Math.max(0, (p.restarts || 0) - (p.bootRestart ? 1 : 0));
+
+/** Rolled out in the last 30 min. Not a finished Job, and not something the node boot recreated: anything created
+ * inside the boot window (boot.at .. + boot.settle s) is skipped, as the map can't tell an image change there. */
+export function recentlyDeployed(p, boot) {
+  const age = p.deployAge;
+  if (age == null || age < 0 || age > DEPLOY_RING_S || p.job || p.health === "done") return false;
+  const bootAt = boot?.at ? Date.parse(boot.at) : NaN, at = p.deployedAt ? Date.parse(p.deployedAt) : NaN;
+  if (Number.isFinite(bootAt)) {
+    if (!Number.isFinite(at)) return false;
+    if (at >= bootAt && at <= bootAt + (boot.settle ?? 900) * 1000) return false;
+  }
+  return true;
+}
+
+/** The ring at a pod's foot, the same in every colour mode; healthy, settled pods have none. "restarting": red, fast
+ * (the control page's `restarting`); "deployed": one slow teal ring (recentlyDeployed). Beams and ◆ need no ring. */
+export const ringKind = (p, boot) => p.restarting ? "restarting" : recentlyDeployed(p, boot) ? "deployed" : null;
+
 // ------------------------------------------------------------------ values (ClusterMap.vue)
 export function valueOf(p, m) {
-  return { memory: p.mem, cpu: p.cpu, network: p.net, restarts: p.restarts, deploy: p.deployAge }[m] ?? null;
+  return { memory: p.mem, cpu: p.cpu, network: p.net, restarts: countedRestarts(p), deploy: p.deployAge }[m] ?? null;
 }
 
 // Host-network pods (Plex, the registry) report the whole node's traffic: left out of the network scale.
@@ -134,7 +159,7 @@ export function ranked(data, m, n = 8) {
     const order = { bad: 0, warn: 1 };
     return pods.filter(p => p.health in order).sort((a, b) => order[a.health] - order[b.health] || a.name.localeCompare(b.name)).slice(0, n);
   }
-  const measured = pods.filter(p => valueOf(p, m) != null && (m !== "restarts" || p.restarts > 0));
+  const measured = pods.filter(p => valueOf(p, m) != null && (m !== "restarts" || countedRestarts(p) > 0));
   measured.sort((a, b) => m === "deploy" ? valueOf(a, m) - valueOf(b, m) : valueOf(b, m) - valueOf(a, m));
   return measured.slice(0, n);
 }

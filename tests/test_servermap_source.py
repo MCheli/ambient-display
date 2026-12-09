@@ -57,7 +57,7 @@ class MapPayload(unittest.TestCase):
     def test_pods_cut_down(self):
         p = self.d["namespaces"][1]["pods"][0]
         self.assertEqual(set(p), {"uid", "name", "workload", "app", "health", "status", "ready", "restarts", "restarting",
-                                  "mem", "cpu", "net", "hostNet", "deployAge"})
+                                  "bootRestart", "mem", "cpu", "net", "hostNet", "deployAge", "deployedAt", "job"})
         self.assertEqual((p["health"], p["restarts"], p["mem"], p["net"]), ("bad", 7, None, None))
         self.assertNotIn("images", json.dumps(self.d))   # no images, links or specs reach the page
         self.assertNotIn("argocd", json.dumps(self.d))
@@ -84,6 +84,19 @@ class MapPayload(unittest.TestCase):
         d = server.map_payload(raw, None, {"at": NOW}, NOW)
         self.assertEqual([p["restarting"] for p in d["namespaces"][0]["pods"]], [False, True, True])
         self.assertEqual((d["totals"]["restarts"], d["totals"]["restarting"]), (7, 2))
+
+    def test_ring_inputs_passed_through(self):
+        # What the rings and the Restarts colour need (web/hexmap.js ringKind, countedRestarts): the boot window, which
+        # pods' last restart was the boot, when each revision rolled out and which pods are Job runs.
+        raw = {"node_boot_at": "2026-12-09T12:41:51Z", "boot_settle_seconds": 900, "namespaces": [{"name": "n", "pods": [
+            pod("booted-1", "n", restarts=1, boot_restart=True, restarting=False, deployed_at="2026-12-07T14:12:22Z"),
+            pod("dump-1", "n", owner="Job/n-db-dump-1", health="done", deployed_at="2026-12-09T01:30:00Z"),
+        ]}]}
+        d = server.map_payload(raw, None, {"at": NOW}, NOW)
+        self.assertEqual(d["boot"], {"at": "2026-12-09T12:41:51Z", "settle": 900})
+        booted, dump = d["namespaces"][0]["pods"]
+        self.assertEqual((booted["bootRestart"], booted["deployedAt"], booted["job"]), (True, "2026-12-07T14:12:22Z", False))
+        self.assertEqual((dump["bootRestart"], dump["job"]), (False, True))
 
     def test_restarting_without_the_field(self):
         # An older control page without `restarting`: only failing pods count, not every pod that restarted.
