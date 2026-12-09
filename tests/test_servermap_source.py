@@ -131,6 +131,12 @@ class AlertLists(unittest.TestCase):
         self.assertEqual(len(ntfy[0]["title"]), 100)
         self.assertNotIn("example.com", json.dumps(self.d))   # who reviewed an alert stays on the control page
 
+    def test_grafana_state_prefix_dropped(self):
+        g = {"incidents": [incident("\U0001f6a8 [FIRING:2] k3s pod restarting repeatedly Homelab alerts (critical)", "recovered",
+                                    100, message="namespace = tasks")]}
+        tasks = next(ns for ns in server.map_payload(RAW, None, {"at": NOW}, NOW, g)["namespaces"] if ns["name"] == "tasks")
+        self.assertEqual(tasks["alertList"][0]["title"], "k3s pod restarting repeatedly (critical)")
+
     def test_capped_with_a_count_of_the_rest(self):
         many = {"incidents": [incident(f"tasks alert {i}", "recovered", 100 + i) for i in range(5)]}
         tasks = next(ns for ns in server.map_payload(RAW, None, {"at": NOW}, NOW, many)["namespaces"] if ns["name"] == "tasks")
