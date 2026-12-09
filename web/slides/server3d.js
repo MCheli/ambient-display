@@ -3,7 +3,8 @@
 // camera drifts between namespaces like a screensaver while a terminal-style HUD says what is what.
 //   height        memory in use (log scale, like the map's Memory mode)
 //   colour        cycles every `colourSeconds` (12): CPU, Health, Network, Since deploy (the map's ramps)
-//   pulsing ring  restarts at the column's foot: faster pulse = more restarts
+//   pulsing ring  a pod restarting now (the control page's `restarting`, which leaves out the restarts a node
+//                 boot causes, so a reboot doesn't ring every pod): faster pulse = more restarts
 //   beam          a light beam straight up from a pod that's not ready (amber) or failing (red)
 //   ◆ marker      over a namespace that alerts mentioned in the last 24 h, with the count on its label; while the
 //                 camera is on that namespace a panel lists its alerts (title, firing or recovered, when, the
@@ -227,7 +228,7 @@ export async function render(el, d, slide) {
       <div class="s3-grid">
         <span>PODS</span><b>${t.pods}</b><span>NAMESPACES</span><b>${t.namespaces}</b>
         <span>MEMORY</span><b>${d.metricsAvailable ? bytes(t.mem) : "—"}</b><span>CPU</span><b>${d.metricsAvailable ? cores(t.cpu) + " cores" : "—"}</b>
-        <span>RESTARTS</span><b class="${t.restarts ? "warn" : ""}">${t.restarts}</b><span>NOT READY</span><b class="${t.health.warn ? "warn" : ""}">${t.health.warn}</b>
+        <span>RESTARTS</span><b class="${t.restarting ? "warn" : ""}">${t.restarts}</b><span>NOT READY</span><b class="${t.health.warn ? "warn" : ""}">${t.health.warn}</b>
         <span>ALERTS 24H</span><b class="${t.alertsHigh24h ? "bad" : t.alerts24h ? "warn" : ""}">${t.alerts24h}</b><span>FAILING</span><b class="${t.health.bad ? "bad" : ""}">${t.health.bad}</b>
       </div>
       ${d.stale ? `<div class="s3-stale">▲ SIGNAL STALE · ${d.age != null ? `MAP FROM ${Math.max(1, Math.round(d.age / 60))} MIN AGO` : "NO MAP"}</div>` : ""}
@@ -240,7 +241,7 @@ export async function render(el, d, slide) {
       <div class="row" style="margin-top:1vh"><span class="k">COLOUR</span><span class="mode"></span></div>
       <div class="row"><span class="k"></span><span class="legend"></span></div>
       <div class="s3-keys">
-        <span><i style="color:#ff5a3c">◎</i>pulsing ring at the foot = restarts (faster = more)</span>
+        <span><i style="color:#ff5a3c">◎</i>pulsing ring at the foot = restarting now (faster = more restarts)</span>
         <span><i style="color:#ffc24a">┃</i>light beam = not ready (amber) or failing (red)</span>
         <span><i style="color:#ffc24a">◆</i>alerts naming the namespace, last 24 h</span>
       </div>
@@ -322,8 +323,9 @@ export async function render(el, d, slide) {
     pads.frustumCulled = false; scene.add(pads);
   }
 
-  // Restart rings: two expanding rings per pod that has restarted, pulse rate grows with the count
-  const restarting = cells.filter(c => c.pod.restarts > 0);
+  // Restart rings: two expanding rings per pod restarting now (not every pod a node reboot restarted once),
+  // pulse rate grows with the count
+  const restarting = cells.filter(c => c.pod.restarting);
   if (restarting.length) {
     const rp = new Float32Array(restarting.length * 4), rr = new Float32Array(restarting.length * 2), rph = new Float32Array(restarting.length * 2);
     restarting.forEach((c, i) => {

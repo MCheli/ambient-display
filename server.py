@@ -774,6 +774,9 @@ def map_payload(raw: dict, alerts: dict | None, status: dict, now_ts: float, inc
                 "workload": "/".join((p.get("owner") or "").split("/")[1:]) or p.get("name"),
                 "app": p.get("app"), "health": p.get("health") or "warn", "status": p.get("status"),
                 "ready": p.get("ready"), "restarts": int(p.get("restarts") or 0),
+                # The control page's honest flag: a back-off now or a restart in the last hour, leaving out the
+                # restarts a node boot causes. A page without it: failing pods only, never "every pod that restarted".
+                "restarting": bool(p.get("restarting", p.get("health") == "bad")),
                 "mem": p.get("memory_bytes"), "cpu": p.get("cpu_cores"),
                 "net": None if rx is None and tx is None else (rx or 0) + (tx or 0),
                 "hostNet": bool(p.get("host_network")), "deployAge": p.get("deploy_age_seconds"),
@@ -803,6 +806,7 @@ def map_payload(raw: dict, alerts: dict | None, status: dict, now_ts: float, inc
             "pods": len(every), "namespaces": len(namespaces),
             "mem": sum(p["mem"] or 0 for p in every), "cpu": sum(p["cpu"] or 0 for p in every),
             "restarts": sum(p["restarts"] for p in every),
+            "restarting": sum(1 for p in every if p["restarting"]),
             "health": {h: sum(1 for p in every if p["health"] == h) for h in ("ok", "warn", "bad", "done")},
             "alerts24h": len(recent), "alertsHigh24h": sum(1 for a in recent if (a.get("priority") or 3) >= 4),
         },
@@ -868,7 +872,10 @@ def fixture_servermap(opts: dict) -> dict:
         namespaces.append({"name": ns, "apps": [ns], "pods": pods,
                            "memory_bytes": sum(p["memory_bytes"] for p in pods), "cpu_cores": sum(p["cpu_cores"] for p in pods)})
     by = {p["uid"]: p for ns in namespaces for p in ns["pods"]}
-    by["sample-tasks-tasks-db"].update(health="bad", status="CrashLoopBackOff", ready="0/1", restarts=14, memory_bytes=None, cpu_cores=None)
+    for p in by.values():
+        p["restarting"] = False   # the sample's 1-3 restarts are old ones (or the node booting)
+    by["sample-tasks-tasks-db"].update(health="bad", status="CrashLoopBackOff", ready="0/1", restarts=14, restarting=True,
+                                       memory_bytes=None, cpu_cores=None)
     by["sample-immich-immich"].update(health="warn", status="ContainerCreating", ready="0/1", restarts=0)
     by["sample-logging-opensearch"].update(health="warn", status="Running", ready="0/1", restarts=3)
     by["sample-backup-backup"].update(health="done", status="Completed", ready="0/1", cpu_cores=None, net_rx_bytes_per_s=None, net_tx_bytes_per_s=None)

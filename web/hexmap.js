@@ -2,7 +2,8 @@
 // from its frontend (utils/honeycomb.ts and components/ClusterMap.vue in ~/repos/83rr-control) so both draw the
 // same hexagons with the same colours. Pure functions only (node runs them in tests/hexmap.test.mjs).
 // Data: source "servermap" (server.py map_payload): namespaces [{name, apps, alerts, pods: [{uid, name, workload,
-// health, status, restarts, mem, cpu, net, hostNet, deployAge}]}], totals.
+// health, status, restarts, restarting, mem, cpu, net, hostNet, deployAge}]}], totals. `restarting` is the control
+// page's flag (a back-off now or a restart in the last hour, not the restarts a node boot causes).
 
 // Colour modes, in the control page's order, with its wording.
 export const MODES = [

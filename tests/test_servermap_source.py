@@ -56,8 +56,8 @@ class MapPayload(unittest.TestCase):
 
     def test_pods_cut_down(self):
         p = self.d["namespaces"][1]["pods"][0]
-        self.assertEqual(set(p), {"uid", "name", "workload", "app", "health", "status", "ready", "restarts", "mem", "cpu",
-                                  "net", "hostNet", "deployAge"})
+        self.assertEqual(set(p), {"uid", "name", "workload", "app", "health", "status", "ready", "restarts", "restarting",
+                                  "mem", "cpu", "net", "hostNet", "deployAge"})
         self.assertEqual((p["health"], p["restarts"], p["mem"], p["net"]), ("bad", 7, None, None))
         self.assertNotIn("images", json.dumps(self.d))   # no images, links or specs reach the page
         self.assertNotIn("argocd", json.dumps(self.d))
@@ -73,9 +73,27 @@ class MapPayload(unittest.TestCase):
         self.assertEqual({ns["name"]: ns["alerts"] for ns in self.d["namespaces"]}, {"ntfy": 0, "tasks": 2, "plex": 0})
         self.assertEqual((self.d["totals"]["alerts24h"], self.d["totals"]["alertsHigh24h"]), (3, 1))
 
+    def test_restarting_follows_the_control_page(self):
+        # After a node reboot every pod has a restart, but the control page leaves boot restarts out of `restarting`:
+        # the slide rings and counts only what it says, never every pod with restarts > 0.
+        raw = {"namespaces": [{"name": "n", "pods": [
+            pod("booted-1", "n", restarts=1, restarting=False),
+            pod("crash-1", "n", health="bad", status="CrashLoopBackOff", restarts=4, restarting=True),
+            pod("late-1", "n", restarts=2, restarting=True, health="bad"),
+        ]}]}
+        d = server.map_payload(raw, None, {"at": NOW}, NOW)
+        self.assertEqual([p["restarting"] for p in d["namespaces"][0]["pods"]], [False, True, True])
+        self.assertEqual((d["totals"]["restarts"], d["totals"]["restarting"]), (7, 2))
+
+    def test_restarting_without_the_field(self):
+        # An older control page without `restarting`: only failing pods count, not every pod that restarted.
+        raw = {"namespaces": [{"name": "n", "pods": [pod("a-1", "n", restarts=1), pod("b-1", "n", health="bad", restarts=3)]}]}
+        d = server.map_payload(raw, None, {"at": NOW}, NOW)
+        self.assertEqual([p["restarting"] for p in d["namespaces"][0]["pods"]], [False, True])
+
     def test_totals(self):
         t = self.d["totals"]
-        self.assertEqual((t["pods"], t["namespaces"], t["restarts"]), (4, 3, 7))
+        self.assertEqual((t["pods"], t["namespaces"], t["restarts"], t["restarting"]), (4, 3, 7, 1))
         self.assertEqual(t["health"], {"ok": 3, "warn": 0, "bad": 1, "done": 0})
         self.assertAlmostEqual(t["mem"], 150e6)
 
