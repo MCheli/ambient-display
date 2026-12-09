@@ -5,7 +5,9 @@
 //   colour        cycles every `colourSeconds` (12): CPU, Health, Network, Since deploy (the map's ramps)
 //   pulsing ring  restarts at the column's foot: faster pulse = more restarts
 //   beam          a light beam straight up from a pod that's not ready (amber) or failing (red)
-//   ◆ marker      over a namespace that alerts mentioned in the last 24 h, with the count on its label
+//   ◆ marker      over a namespace that alerts mentioned in the last 24 h, with the count on its label; while the
+//                 camera is on that namespace a panel lists its alerts (title, firing or recovered, when, the
+//                 triage note from the control page if someone wrote one). Privacy mode shows only the count.
 //   bright glow   the column is in the top of the colour scale (the map's glow)
 // Data: source "servermap". Options: colourSeconds (12), focusSeconds (9, time per camera stop).
 // three.js r170 is vendored in web/vendor/three (MIT), so it works offline. Everything is a handful of draw calls:
@@ -13,7 +15,7 @@
 // is in the page and the page is visible, and everything is disposed when the slideshow takes the layer away.
 // Previews: ?slide=server3d&t=<seconds> shows the timeline frozen at that point (camera position, colour mode).
 import * as THREE from "../vendor/three/three.module.min.js";
-import { esc, tickHeader } from "../lib.js";
+import { esc, tickHeader, privacyOn } from "../lib.js";
 import { MODES, STATUS, HEAT, FRESH, HEALTH_WORD, NO_DATA, sortedNamespaces, worldLayout, cameraStops, scaleFor, tileRgb,
   tileT, glows, valueAt, fmt, bytes, cores, podLabel, hexToRgb } from "../hexmap.js";
 
@@ -63,6 +65,22 @@ const CSS = `
 .s3-br .pod span { font-variant-numeric: tabular-nums; }
 .s3-br .bad { color: #ff6b5a; } .s3-br .warn { color: #ffc24a; }
 .s3-br .in { animation: s3-in .7s ease-out; }
+.s3-al { right: 2.4vw; top: 17vh; width: 36vw; font-size: 2vh; line-height: 1.4; border-color: rgb(255 194 74 / 45%);
+  box-shadow: 0 0 2.4vh rgb(255 170 40 / 12%) inset; transition: opacity .6s; }
+.s3-al.off { opacity: 0; }
+.s3-al .k { color: #ffc24a; font-size: 1.8vh; letter-spacing: .14em; margin-bottom: .6vh; }
+.s3-al .it { padding: 1vh 0; border-top: 1px solid rgb(255 194 74 / 18%); }
+.s3-al .it:first-of-type { border-top: 0; padding-top: .2vh; }
+.s3-al .ti { font-size: 2.5vh; color: #fff; font-weight: 600; letter-spacing: .02em; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden; }
+.s3-al .st { font-size: 1.9vh; margin-top: .3vh; color: #a9eefc; font-variant-numeric: tabular-nums; }
+.s3-al .st b { font-weight: 700; letter-spacing: .08em; margin-right: .6vw; }
+.s3-al .firing b { color: #ff6b5a; } .s3-al .recovered b { color: #5fe08a; } .s3-al .quiet b, .s3-al .alert b { color: #ffc24a; }
+.s3-al .rv { color: #8fd8ff; }
+.s3-al .nt { font-size: 2vh; color: #e6fbff; margin-top: .4vh; font-style: italic; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden; }
+.s3-al .more { color: #ffc24a; font-size: 1.8vh; margin-top: .4vh; }
+.s3-al.in .it { animation: s3-in .7s ease-out both; }
 @keyframes s3-in { from { opacity: 0; transform: translateY(.8vh); } to { opacity: 1; transform: none; } }
 .s3-labels { position: absolute; inset: 0; pointer-events: none; }
 .s3-label { position: absolute; left: 0; top: 0; font-family: "SF Mono", Menlo, monospace; color: #8ff0ff; font-size: 1.7vh; white-space: nowrap;
@@ -176,6 +194,21 @@ void main() {
 }`;
 
 // ------------------------------------------------------------------ helpers
+const REVIEW_WORD = { investigating: "being looked at", resolved: "reviewed: resolved", ignored: "reviewed: ignored" };
+const clockAt = sec => new Date(sec * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const ago = sec => {
+  const m = Math.max(0, Math.round((Date.now() / 1000 - sec) / 60));
+  return m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+};
+// One line per alert: state, then when ("FIRING since 9:25 PM (2 h ago) · 6×", "RECOVERED 9:25 PM → 9:27 PM"); "not recovered" is an
+// incident that went quiet without a recovery message.
+export function alertWhen(a) {
+  const n = a.count > 1 ? ` · ${a.count}×` : "";
+  if (a.state === "recovered") return `<b>RECOVERED</b>${a.back && a.back > a.first ? `${clockAt(a.first)} → ${clockAt(a.back)}` : ago(a.back || a.last)}${n}`;
+  if (a.state === "firing") return `<b>FIRING</b>since ${clockAt(a.first)} (${ago(a.first)})${n}`;
+  if (a.state === "quiet") return `<b>NOT RECOVERED</b>last ${clockAt(a.last)} (${ago(a.last)})${n}`;
+  return `<b>ALERT</b>${clockAt(a.last)} (${ago(a.last)})${n}`;
+}
 const col3 = rgb => rgb.map(v => v / 255);
 const smooth = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
 
@@ -212,6 +245,7 @@ export async function render(el, d, slide) {
         <span><i style="color:#ffc24a">◆</i>alerts naming the namespace, last 24 h</span>
       </div>
     </div>
+    <div class="s3-hud s3-panel s3-al off"></div>
     <div class="s3-hud s3-panel s3-br"><div class="track"></div></div>
   </div>`;
   tickHeader(el);
@@ -410,11 +444,32 @@ export async function render(el, d, slide) {
       ${stop.c.ns.alerts ? `<div class="pod warn"><span>◆ ${stop.c.ns.alerts} alert${stop.c.ns.alerts === 1 ? "" : "s"} in the last 24 h</span><span></span><span></span></div>` : ""}</div>`;
   }
 
+  // ---- the alerts of the namespace the camera is on (top right, under the clock)
+  const alEl = el.querySelector(".s3-al");
+  let alStop = null;
+  function setAlerts(stop) {
+    alStop = stop;
+    const ns = stop?.c?.ns, list = ns?.alertList || [];
+    if (!ns || !ns.alerts) { alEl.classList.add("off"); return; }
+    const head = `<div class="k">◆ ALERTS NAMING ${esc(ns.name.toUpperCase())} · 24 H</div>`;
+    if (privacyOn() || !list.length) {
+      alEl.innerHTML = `${head}<div class="st">${ns.alerts} alert${ns.alerts === 1 ? "" : "s"}${privacyOn() ? " · details hidden in privacy mode" : ""}</div>`;
+    } else {
+      alEl.innerHTML = head + list.map(a => `<div class="it"><div class="ti">${esc(a.title)}</div>
+        <div class="st ${esc(a.state)}">${alertWhen(a)}${a.review ? ` <span class="rv">· ${esc(REVIEW_WORD[a.review] || a.review)}</span>` : ""}</div>
+        ${a.note ? `<div class="nt">“${esc(a.note)}”</div>` : ""}</div>`).join("")
+        + (ns.alertMore ? `<div class="more">+ ${ns.alertMore} more on the control page</div>` : "");
+    }
+    alEl.classList.remove("off", "in"); void alEl.offsetWidth; alEl.classList.add("in");
+  }
+  const onPriv = () => setAlerts(alStop);
+  document.addEventListener("ambient-privacy", onPriv);
+
   const look = new THREE.Vector3();
   function advance(dt) {
     sim += dt;
     const k = Math.floor(sim / focusS), stop = stopAt(k);
-    if (k !== stopIdx) { stopIdx = k; setTrack(stop); anchors.forEach(a => a.div.classList.toggle("focus", a.c === stop.c)); }
+    if (k !== stopIdx) { stopIdx = k; setTrack(stop); setAlerts(stop); anchors.forEach(a => a.div.classList.toggle("focus", a.c === stop.c)); }
     const ci = Math.floor(sim / colourS);
     if (ci !== colourIdx) { colourIdx = ci; setColour(ci); }
     cam.x = smooth(cam.x, stop.x, 0.75, dt); cam.z = smooth(cam.z, stop.z, 0.75, dt);
@@ -496,6 +551,7 @@ export async function render(el, d, slide) {
     if (disposed) return;
     disposed = true; stop();
     document.removeEventListener("visibilitychange", onVis);
+    document.removeEventListener("ambient-privacy", onPriv);
     window.removeEventListener("resize", resize);
     gone.disconnect();
     for (const x of disposables) x.dispose?.();

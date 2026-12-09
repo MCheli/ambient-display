@@ -91,6 +91,60 @@ class MapPayload(unittest.TestCase):
         self.assertEqual(d["totals"]["alerts24h"], 0)
 
 
+def incident(title, state, last_ago, first_ago=None, back_ago=None, status="open", note=None, failures=1, message=""):
+    sub = [{"title": title, "message": message, "epoch": NOW - (first_ago or last_ago), "recovery": False, "tags": []}]
+    if back_ago:
+        sub.insert(0, {"title": f"{title} recovered", "message": "", "epoch": NOW - back_ago, "recovery": True})
+    return {"title": title, "state": state, "first_epoch": NOW - (first_ago or last_ago), "last_epoch": NOW - last_ago,
+            "failures": failures, "count": len(sub), "status": status, "alerts": sub,
+            "triage": {"status": status, "note": note, "set_by": "someone@example.com"} if note else None}
+
+
+INCIDENTS = {"incidents": [
+    incident("cron job recovered: tasks backup", "recovered", 1800, first_ago=5400, back_ago=1800, status="resolved",
+             note="Disk scrub at the same time.   Moved the job."),
+    incident("tasks is crash-looping", "firing", 120, first_ago=3000, failures=9),
+    incident("Uptime Kuma: plex down", "quiet", 7000, status="investigating"),
+    incident("TLS certificate for knowledge renews soon", "firing", 4 * 86400),   # outside the 24 h window
+    incident("x" * 300, "firing", 60, message="mentions ntfy in the body"),
+]}
+
+
+class AlertLists(unittest.TestCase):
+    def setUp(self):
+        self.d = server.map_payload(RAW, ALERTS, {"at": NOW - 20}, NOW, INCIDENTS)
+        self.ns = {ns["name"]: ns for ns in self.d["namespaces"]}
+
+    def test_incidents_per_namespace_firing_first(self):
+        tasks = self.ns["tasks"]
+        self.assertEqual(tasks["alerts"], 2)   # a failure and its recovery are one incident, not two mentions
+        self.assertEqual([a["state"] for a in tasks["alertList"]], ["firing", "recovered"])
+        self.assertEqual(tasks["alertMore"], 0)
+        firing, back = tasks["alertList"]
+        self.assertEqual((firing["count"], firing["first"], firing["review"], firing["note"]), (9, NOW - 3000, None, None))
+        self.assertEqual((back["back"], back["review"], back["note"]), (NOW - 1800, "resolved", "Disk scrub at the same time. Moved the job."))
+        self.assertEqual(self.ns["plex"]["alertList"][0]["review"], "investigating")
+
+    def test_body_matches_titles_clipped_no_people(self):
+        ntfy = self.ns["ntfy"]["alertList"]
+        self.assertEqual(len(ntfy), 1)
+        self.assertEqual(len(ntfy[0]["title"]), 100)
+        self.assertNotIn("example.com", json.dumps(self.d))   # who reviewed an alert stays on the control page
+
+    def test_capped_with_a_count_of_the_rest(self):
+        many = {"incidents": [incident(f"tasks alert {i}", "recovered", 100 + i) for i in range(5)]}
+        tasks = next(ns for ns in server.map_payload(RAW, None, {"at": NOW}, NOW, many)["namespaces"] if ns["name"] == "tasks")
+        self.assertEqual((len(tasks["alertList"]), tasks["alertMore"], tasks["alerts"]), (server.ALERT_LIST_MAX, 2, 5))
+        self.assertEqual(tasks["alertList"][0]["title"], "tasks alert 0")   # newest first
+
+    def test_without_incidents_raw_alerts_listed(self):
+        d = server.map_payload(RAW, ALERTS, {"at": NOW}, NOW)
+        tasks = next(ns for ns in d["namespaces"] if ns["name"] == "tasks")
+        self.assertEqual(tasks["alerts"], 2)
+        self.assertEqual([a["title"] for a in tasks["alertList"]], ["tasks is crash-looping", "Backup finished"])
+        self.assertEqual({a["state"] for a in tasks["alertList"]}, {"alert"})
+
+
 class FromProbeFiles(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -113,6 +167,22 @@ class FromProbeFiles(unittest.TestCase):
         self.assertEqual(d["totals"]["pods"], 4)
         self.assertFalse(d["stale"])
 
+    def test_incidents_used_only_while_fresh(self):
+        (self.tmp / "control-map.json").write_text(json.dumps(RAW))
+        (self.tmp / "control-alerts.json").write_text(json.dumps({"alerts": []}))
+        (self.tmp / "_control.json").write_text(json.dumps({"at": time.time()}))
+        now = time.time()
+        inc = {"incidents": [{"title": "tasks is crash-looping", "state": "firing", "first_epoch": now - 60,
+                              "last_epoch": now - 60, "failures": 1, "status": "open", "alerts": []}]}
+        f = self.tmp / "control-incidents.json"
+        f.write_text(json.dumps(inc))
+        tasks = lambda: next(ns for ns in server.src_servermap({})["namespaces"] if ns["name"] == "tasks")
+        self.assertEqual(tasks()["alertList"][0]["title"], "tasks is crash-looping")
+        old = now - server.INCIDENTS_FRESH_S - 5
+        import os
+        os.utime(f, (old, old))
+        self.assertEqual(tasks()["alertList"], [])
+
     def test_last_good_map_kept_when_the_probe_fails(self):
         (self.tmp / "control-map.json").write_text(json.dumps(RAW))
         (self.tmp / "_control.json").write_text(json.dumps({"at": time.time(), "error": "no answer"}))
@@ -130,7 +200,14 @@ class FixtureAndConfig(unittest.TestCase):
         self.assertTrue(all(d["totals"]["health"][h] for h in ("ok", "warn", "bad", "done")))
         self.assertGreater(d["totals"]["restarts"], 0)
         self.assertTrue(any(ns["alerts"] for ns in d["namespaces"]))
-        self.assertEqual(d, {**server.fixture_servermap({}), "at": d["at"], "age": d["age"]})   # fixed numbers
+        def fixed(x):   # the sample alerts are dated relative to now; everything else is fixed numbers
+            return {**x, "at": None, "age": None, "namespaces": [{**ns, "alertList": [a["title"] for a in ns["alertList"]]}
+                                                                for ns in x["namespaces"]]}
+        self.assertEqual(fixed(d), fixed(server.fixture_servermap({})))
+        tasks = next(ns for ns in d["namespaces"] if ns["name"] == "tasks")
+        self.assertEqual(len(tasks["alertList"]), server.ALERT_LIST_MAX)
+        self.assertEqual(tasks["alertList"][0]["state"], "firing")
+        self.assertTrue(any(a["note"] for ns in d["namespaces"] for a in ns["alertList"]))
 
     def test_registered(self):
         fn, ttl = server.SOURCES["servermap"]

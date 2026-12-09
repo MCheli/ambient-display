@@ -659,6 +659,7 @@ def src_server(opts: dict) -> dict:
 
 CONTROL_STALE_S = 150    # the map probe writes every 30 s; older than this shows "stale" on the slides
 ALERT_WINDOW_S = 24 * 3600
+INCIDENTS_FRESH_S = 600
 
 
 def _alert_counts(alerts: list[dict], names: dict[str, set[str]], since: float) -> dict[str, int]:
@@ -675,9 +676,77 @@ def _alert_counts(alerts: list[dict], names: dict[str, set[str]], since: float) 
     return out
 
 
-def map_payload(raw: dict, alerts: dict | None, status: dict, now_ts: float) -> dict:
+ALERT_LIST_MAX = 3        # alerts the 3D slide lists for the namespace the camera is on
+_RECOVERED_WORDS = re.compile(r"\b(recovered|resolved|back up|is up|succeeded again|ok again)\b|\u2705", re.I)
+_STATE_RANK = {"firing": 0, "alert": 1, "quiet": 1, "recovered": 2}
+
+
+def _clip(text, n: int) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= n else text[: n - 1].rstrip() + "\u2026"
+
+
+def _ns_patterns(words) -> list[re.Pattern]:
+    return [re.compile(rf"(?<![\w-]){re.escape(w.lower())}(?![\w-])") for w in words if len(w) >= 3]
+
+
+def _alert_items(incidents: list[dict] | None, alerts: list[dict], since: float) -> list[tuple[str, dict]]:
+    """(text to match, what the slide shows) per alert in the window. From the control page's incidents when the
+    probe has them (failure and recovery joined, its triage status and note), else from the raw ntfy alerts with
+    repeats of one title folded together."""
+    items: list[tuple[str, dict]] = []
+    if incidents is not None:
+        for inc in incidents:
+            last = inc.get("last_epoch") or 0
+            if last < since:
+                continue
+            sub = inc.get("alerts") or []
+            text = " ".join([str(inc.get("title") or ""), *(f"{a.get('title') or ''} {a.get('message') or ''} "
+                                                             f"{' '.join(map(str, a.get('tags') or []))}" for a in sub)])
+            back = next((a.get("epoch") for a in sub if a.get("recovery")), None)
+            tri = inc.get("triage") or {}
+            status = inc.get("status") or "open"
+            items.append((text.lower(), {
+                "title": _clip(inc.get("title") or "Alert", 100), "state": inc.get("state") or "firing",
+                "first": inc.get("first_epoch") or last, "last": last, "back": back,
+                "count": int(inc.get("failures") or inc.get("count") or 1),
+                "review": None if status == "open" else status, "note": _clip(tri.get("note"), 160) or None,
+            }))
+        return items
+    folded: dict[str, tuple[str, dict]] = {}
+    for a in sorted(alerts, key=lambda a: a.get("epoch") or 0):
+        ep = a.get("epoch") or 0
+        if ep < since:
+            continue
+        title = str(a.get("title") or "Alert")
+        text = f"{title} {a.get('message') or ''} {' '.join(map(str, a.get('tags') or []))}".lower()
+        if title in folded:
+            t, it = folded[title]
+            folded[title] = (f"{t} {text}", {**it, "last": ep, "count": it["count"] + 1})
+        else:
+            folded[title] = (text, {"title": _clip(title, 100), "first": ep, "last": ep, "back": None, "count": 1,
+                                    "review": None, "note": None,
+                                    "state": "recovered" if _RECOVERED_WORDS.search(title) else "alert"})
+    return list(folded.values())
+
+
+def _alert_lists(items: list[tuple[str, dict]], names: dict[str, set[str]]) -> dict[str, list[dict]]:
+    """namespace -> its alerts, still firing first, then newest: an alert belongs to every namespace whose name, app
+    or workload it names as a whole word (ntfy alerts carry no namespace)."""
+    out: dict[str, list[dict]] = {}
+    for ns, words in names.items():
+        pats = _ns_patterns(words)
+        hits = [it for text, it in items if any(p.search(text) for p in pats)]
+        if hits:
+            out[ns] = sorted(hits, key=lambda it: (_STATE_RANK.get(it["state"], 1), -it["last"]))
+    return out
+
+
+def map_payload(raw: dict, alerts: dict | None, status: dict, now_ts: float, incidents: dict | None = None) -> dict:
     """The control page's /api/map, cut down to what the hexagon slides draw: per pod its health and the numbers
-    behind each colour mode, per namespace its alerts in the last 24 h, plus totals. No pod specs, images or URLs."""
+    behind each colour mode, per namespace its alerts in the last 24 h (the count, and the first few for the 3D
+    slide to list: title, still firing or recovered, when, and the triage note once someone wrote one), plus totals.
+    No pod specs, images or URLs."""
     alert_list = (alerts or {}).get("alerts") or []
     since = now_ts - ALERT_WINDOW_S
     namespaces, names = [], {}
@@ -697,9 +766,15 @@ def map_payload(raw: dict, alerts: dict | None, status: dict, now_ts: float) -> 
         names[ns.get("name")] = {ns.get("name") or "", *(ns.get("apps") or []), *(p["workload"] for p in pods)}
         namespaces.append({"name": ns.get("name"), "apps": ns.get("apps") or [], "mem": ns.get("memory_bytes"),
                            "cpu": ns.get("cpu_cores"), "pods": pods})
+    inc_list = (incidents or {}).get("incidents") if isinstance(incidents, dict) else None
+    lists = _alert_lists(_alert_items(inc_list, alert_list, since), names)
     per_ns = _alert_counts(alert_list, names, since)
     for ns in namespaces:
-        ns["alerts"] = per_ns.get(ns["name"], 0)
+        listed = lists.get(ns["name"], [])
+        # With incidents a repeat or a recovery doesn't count twice; without them it's the raw mentions, as before.
+        ns["alerts"] = len(listed) if inc_list is not None else per_ns.get(ns["name"], 0)
+        ns["alertList"] = listed[:ALERT_LIST_MAX]
+        ns["alertMore"] = max(0, len(listed) - ALERT_LIST_MAX)
     every = [p for ns in namespaces for p in ns["pods"]]
     recent = [a for a in alert_list if (a.get("epoch") or 0) >= since]
     at = status.get("at") or 0
@@ -734,7 +809,15 @@ def src_servermap(opts: dict) -> dict:
         except (OSError, ValueError):
             return {}
     status = optional("_control.json") or {"at": (METRICS / "control-map.json").stat().st_mtime}
-    return map_payload(raw, optional("control-alerts.json"), status, time.time())
+    # Incidents (alerts joined with their recovery and triage note) are newer than the map; a file the probe hasn't
+    # refreshed in 10 min (page without the endpoint, or it failing) is ignored, and the raw alerts are used.
+    inc_file = METRICS / "control-incidents.json"
+    try:
+        fresh = time.time() - inc_file.stat().st_mtime < INCIDENTS_FRESH_S
+    except OSError:
+        fresh = False
+    incidents = optional("control-incidents.json") if fresh else None
+    return map_payload(raw, optional("control-alerts.json"), status, time.time(), incidents or None)
 
 
 def fixture_servermap(opts: dict) -> dict:
@@ -778,8 +861,24 @@ def fixture_servermap(opts: dict) -> dict:
     alerts = {"alerts": [{"title": "Sample: tasks-db is crash-looping", "message": "", "epoch": now_ts - 900, "priority": 4},
                          {"title": "Sample: plex transcode queue high", "message": "", "epoch": now_ts - 7200, "priority": 3},
                          {"title": "Sample: tasks backup slow", "message": "", "epoch": now_ts - 20000, "priority": 3}]}
+    def inc(title, state, first, last=None, back=None, status="open", note=None, failures=1):
+        last = last or first
+        sub = [{"title": title, "message": "", "epoch": now_ts - first, "recovery": False}]
+        if back:
+            sub.insert(0, {"title": f"{title} recovered", "message": "", "epoch": now_ts - back, "recovery": True})
+        return {"title": title, "state": state, "first_epoch": now_ts - first, "last_epoch": now_ts - (back or last),
+                "failures": failures, "status": status, "alerts": sub,
+                "triage": {"status": status, "note": note} if note or status != "open" else None}
+    incidents = {"incidents": [
+        inc("Sample: tasks-db is crash-looping", "firing", 2400, 300, failures=6),
+        inc("Sample: tasks backup slow", "recovered", 20000, back=18500, status="resolved",
+            note="Sample note: the nightly disk scrub ran at the same time; moved the backup an hour later."),
+        inc("Sample: tasks API 5xx above 1%", "recovered", 9000, back=8400),
+        inc("Sample: tasks certificate renews in 7 days", "quiet", 40000),
+        inc("Sample: plex transcode queue high", "quiet", 7200, status="investigating"),
+    ]}
     raw = {"metrics_available": True, "sources": {}, "namespaces": namespaces}
-    return {**map_payload(raw, alerts, {"at": now_ts - 12}, now_ts), "fixture": True}
+    return {**map_payload(raw, alerts, {"at": now_ts - 12}, now_ts, incidents), "fixture": True}
 
 
 # name -> (function, cache TTL seconds). What the screen shows can be up to TTL + WARM_EVERY old.
