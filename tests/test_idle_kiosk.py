@@ -3,6 +3,7 @@
     .venv/bin/python -m unittest discover -s tests
 """
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -199,6 +200,103 @@ class KioskVisible(unittest.TestCase):
         with mock.patch.object(k, "front_app", lambda: (179, "loginwindow")), \
              mock.patch.object(k, "page_visible", lambda: False):
             self.assertEqual(k.kiosk_visible(42), (None, "loginwindow"))
+
+
+PS = (f"501 /usr/bin/open -n -a Google Chrome --args --user-data-dir={k.PROFILE} --kiosk\n"
+      f"777 {k.CHROME} --type=renderer --user-data-dir={k.PROFILE}\n"
+      f"612 {k.CHROME} --user-data-dir={k.PROFILE} --kiosk --app={k.URL}\n")
+
+
+class Launch(unittest.TestCase):
+    """show(): Chrome goes through `open` (LaunchServices), so Local Network privacy charges its LAN traffic to Chrome
+    itself rather than to this Homebrew Python. Every subprocess call is faked; the profile is a temp folder."""
+
+    def run_show(self, pgrep_outputs):
+        calls, popens = [], []
+        outs = iter(pgrep_outputs)
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            out = next(outs, "") if cmd[0] == "/usr/bin/pgrep" else ""
+            return mock.Mock(returncode=0, stdout=out, stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(k, "PROFILE", Path(tmp) / "kiosk-chrome"), \
+             mock.patch.object(k, "kill_strays", lambda: None), \
+             mock.patch.object(k.subprocess, "run", run), \
+             mock.patch.object(k.subprocess, "Popen", lambda cmd, **kw: popens.append(cmd)), \
+             mock.patch.object(k.time, "sleep", lambda s: None), \
+             mock.patch("builtins.print", lambda *a, **kw: None):
+            p = k.show("test")
+            profile = k.PROFILE
+        return p, calls, popens, profile
+
+    def test_starts_through_open_with_the_kiosk_flags(self):
+        p, calls, popens, profile = self.run_show([PS])
+        opener = calls[0]
+        self.assertEqual(opener[:5], ["/usr/bin/open", "-n", "-a", "Google Chrome", "--args"])
+        flags = opener[5:]
+        for f in (f"--user-data-dir={profile}", "--kiosk", f"--app={k.URL}",
+                  "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9223"):
+            self.assertIn(f, flags)
+        self.assertNotIn(k.CHROME, opener)  # never the binary directly: that makes this Python its responsible process
+
+    def test_finds_the_main_process_and_holds_the_display_awake(self):
+        p, _, popens, _ = self.run_show(["", "", PS])  # Chrome shows up on the third look
+        self.assertEqual(p.pid, 612)                    # not the helper (--type=) nor the `open` process
+        self.assertEqual(popens, [["/usr/bin/caffeinate", "-d", "-w", "612"]])
+
+    def test_pid_not_found_falls_back(self):
+        p, _, popens, _ = self.run_show([""] * k.PID_TRIES)
+        self.assertIsNone(p.pid)
+        self.assertEqual(popens, [])
+        with mock.patch.object(k, "kiosk_pid", lambda: None):
+            self.assertIsNone(p.poll())                 # still starting: not counted as closed yet
+            with mock.patch.object(k.time, "time", lambda: p.started + k.PID_GRACE_S + 1):
+                self.assertEqual(p.poll(), 0)           # never appeared: closed, so the watcher retries
+        with mock.patch.object(k, "kiosk_pid", lambda: 612), \
+             mock.patch.object(k, "hold_awake", lambda pid: popens.append(pid)), \
+             mock.patch.object(k.os, "kill", lambda pid, sig: None):
+            self.assertIsNone(p.poll())                 # found later: adopts the pid and the assertion
+        self.assertEqual((p.pid, popens), (612, [612]))
+
+
+class Pid(unittest.TestCase):
+    def test_kiosk_pid_parses_pgrep(self):
+        with mock.patch.object(k.subprocess, "run", lambda cmd, **kw: mock.Mock(stdout=PS)):
+            self.assertEqual(k.kiosk_pid(), 612)
+        with mock.patch.object(k.subprocess, "run", lambda cmd, **kw: mock.Mock(stdout="")):
+            self.assertIsNone(k.kiosk_pid())
+
+    def test_poll_and_hide_by_pid(self):
+        alive, sent = {612}, []
+
+        def kill(pid, sig):
+            sent.append(sig)
+            if pid not in alive:
+                raise ProcessLookupError
+            if sig == k.signal.SIGTERM:
+                alive.discard(pid)
+
+        with mock.patch.object(k.os, "kill", kill), \
+             mock.patch.object(k, "kill_strays", lambda: None), \
+             mock.patch.object(k.time, "sleep", lambda s: None), \
+             mock.patch("builtins.print", lambda *a, **kw: None):
+            p = k.Kiosk(612)
+            self.assertIsNone(p.poll())
+            k.hide(p)
+            self.assertEqual(p.poll(), 0)
+        self.assertNotIn(k.signal.SIGKILL, sent)
+
+    def test_hide_kills_a_chrome_that_ignores_sigterm(self):
+        sent = []
+        with mock.patch.object(k.os, "kill", lambda pid, sig: sent.append(sig)), \
+             mock.patch.object(k, "kill_strays", lambda: None), \
+             mock.patch.object(k.time, "sleep", lambda s: None), \
+             mock.patch("builtins.print", lambda *a, **kw: None):
+            k.hide(k.Kiosk(612))
+        self.assertEqual(sent[0], k.signal.SIGTERM)
+        self.assertEqual(sent[-1], k.signal.SIGKILL)
 
 
 if __name__ == "__main__":

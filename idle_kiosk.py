@@ -4,7 +4,7 @@ Watches the Mac's HID idle time. After IDLE_MINUTES with no keyboard or mouse in
 opens http://127.0.0.1:8765/ in a full-screen Chrome kiosk window (separate profile, so
 it never touches the everyday Chrome or the Claude extension). As soon as there is input
 again it closes that window. Replaces WebViewScreenSaver, whose Homebrew cask was
-disabled on 2026-10-12 for failing Gatekeeper.
+disabled on 2026-10-12 for failing Gatekeeper. Chrome is started through `open`, never as our child (see show()).
 
 While it is up it also checks that the window can really be seen. An app that comes to the
 front by itself, with no keyboard or mouse input (the Claude desktop app relaunching after
@@ -45,6 +45,8 @@ HIDDEN_POLLS = 3  # page hidden this many polls in a row with no input = somethi
 RESHOW_BACKOFF_S = (30, 60, 120, 300, 600)  # wait before each further relaunch if it keeps getting covered
 NOT_COVERING = {"loginwindow", "ScreenSaverEngine"}  # locked screen: nothing to win back
 HEARTBEAT_S = 30.0  # rewrite the status file at least this often, so the menu bar can tell the watcher is alive
+PID_TRIES = 20  # look for the kiosk Chrome's process this many times, 0.5 s apart, after `open` returns
+PID_GRACE_S = 60.0  # a kiosk whose process still can't be found after this long counts as closed (and is retried)
 
 
 def idle_seconds() -> float:
@@ -141,36 +143,97 @@ def kill_strays() -> None:
     subprocess.run(["/usr/bin/pkill", "-9", "-f", "ambient-display/kiosk-chrome"], capture_output=True)
 
 
-def show(why: str | None = None) -> subprocess.Popen:
-    PROFILE.mkdir(parents=True, exist_ok=True)
-    kill_strays()
-    clear_cache()
-    args = [CHROME, f"--user-data-dir={PROFILE}", "--kiosk", f"--app={URL}", "--no-first-run",
+def chrome_args() -> list[str]:
+    return [f"--user-data-dir={PROFILE}", "--kiosk", f"--app={URL}", "--no-first-run",
             "--no-default-browser-check", "--noerrdialogs", "--disable-session-crashed-bubble",
             "--disable-features=Translate,MediaRouter", "--autoplay-policy=no-user-gesture-required",
             "--hide-crash-restore-bubble", "--disk-cache-size=1",
             "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9223"]  # local only; lets us inspect what the kiosk shows
-    print(time.strftime("%F %T"), why or f"idle {idle_seconds():.0f}s", "-> showing display", flush=True)
-    p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    # Hold a "prevent display sleep" assertion for as long as the kiosk window lives. macOS will not
-    # start its own screen saver (and screen lock) on top of the display while this is held.
-    # caffeinate -w exits by itself when the Chrome process ends.
-    subprocess.Popen(["/usr/bin/caffeinate", "-d", "-w", str(p.pid)],
+
+
+def kiosk_pid() -> int | None:
+    """PID of the kiosk Chrome's main process: the Chrome binary running with the kiosk profile, not one of its
+    helpers (those carry --type=) and not the `open` that started it."""
+    out = subprocess.run(["/usr/bin/pgrep", "-lf", "ambient-display/kiosk-chrome"],
+                         capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        pid, _, cmd = line.strip().partition(" ")
+        if cmd.startswith(CHROME) and "--type=" not in cmd and pid.isdigit():
+            return int(pid)
+    return None
+
+
+def hold_awake(pid: int) -> None:
+    """Hold a "prevent display sleep" assertion for as long as the kiosk Chrome lives. macOS will not start its own
+    screen saver (and screen lock) on top of the display while this is held. caffeinate -w exits when Chrome does."""
+    subprocess.Popen(["/usr/bin/caffeinate", "-d", "-w", str(pid)],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    return p
 
 
-def hide(p: subprocess.Popen, why: str = "input detected") -> None:
-    print(time.strftime("%F %T"), why, "-> hiding display", flush=True)
-    try:
-        os.killpg(p.pid, signal.SIGTERM)
-        p.wait(timeout=5)
-    except Exception:
+class Kiosk:
+    """The running kiosk Chrome, by PID (it isn't our child: see show()). pid None = not found yet; poll() keeps
+    looking, so a slow start still gets its caffeinate assertion and its own PID."""
+
+    def __init__(self, pid: int | None):
+        self.pid, self.started = pid, time.time()
+
+    def poll(self) -> int | None:
+        """None while Chrome runs, 0 once it's gone (like Popen.poll). Never found within PID_GRACE_S = gone."""
+        if self.pid is None:
+            self.pid = kiosk_pid()
+            if self.pid is None:
+                return None if time.time() - self.started < PID_GRACE_S else 0
+            hold_awake(self.pid)
         try:
-            os.killpg(p.pid, signal.SIGKILL)
+            os.kill(self.pid, 0)
+        except ProcessLookupError:
+            return 0
+        except PermissionError:
+            pass
+        return None
+
+
+def show(why: str | None = None) -> Kiosk:
+    """Start the kiosk Chrome through LaunchServices (`open`), not as a child of this Python. macOS Local Network
+    privacy charges a process's LAN traffic to its responsible process: run directly, Chrome's would be charged to
+    the launchd-run Homebrew Python, whose permission is lost every time `brew upgrade` replaces its binary
+    (2026-12-09: the Cluster 3D slide's control page, 192.168.1.179, became unreachable). Started by `open`, Chrome
+    is its own responsible process and uses Chrome's own Local Network permission."""
+    PROFILE.mkdir(parents=True, exist_ok=True)
+    kill_strays()
+    clear_cache()
+    print(time.strftime("%F %T"), why or f"idle {idle_seconds():.0f}s", "-> showing display", flush=True)
+    r = subprocess.run(["/usr/bin/open", "-n", "-a", "Google Chrome", "--args", *chrome_args()],
+                       capture_output=True, text=True, timeout=30)
+    if r.returncode:
+        print(time.strftime("%F %T"), "open failed:", r.stderr.strip(), flush=True)
+    pid = None
+    for _ in range(PID_TRIES):  # `open` returns at once; Chrome's main process appears a moment later
+        pid = kiosk_pid()
+        if pid:
+            break
+        time.sleep(0.5)
+    if pid:
+        hold_awake(pid)
+    else:
+        print(time.strftime("%F %T"), "kiosk Chrome's pid not found; will keep looking", flush=True)
+    return Kiosk(pid)
+
+
+def hide(p: Kiosk, why: str = "input detected") -> None:
+    print(time.strftime("%F %T"), why, "-> hiding display", flush=True)
+    if p.pid:
+        try:
+            os.kill(p.pid, signal.SIGTERM)
+            for _ in range(10):
+                if p.poll() is not None:
+                    break
+                time.sleep(0.5)
+            else:
+                os.kill(p.pid, signal.SIGKILL)
         except Exception:
             pass
-    kill_strays()
+    kill_strays()  # helpers, and the whole kiosk if its pid was never found
 
 
 _status: dict = {}
@@ -186,7 +249,7 @@ def report(**changes) -> None:
 
 
 def main() -> None:
-    proc: subprocess.Popen | None = None
+    proc: Kiosk | None = None
     shown_at = 0.0
     hidden_polls = 0   # consecutive polls the page has reported itself hidden
     reshows = 0        # relaunches because it was covered, since the last real input

@@ -25,13 +25,13 @@ for round in {1..$rounds}; do
   for b in $bases; do
     if get "$b" /api/map map; then via=$b; break; fi
   done
-  rm -f "$dir"/control-*.json.tmp
+  rm -f "$dir"/control-*.json.tmp(N)   # (N): no leftovers is fine (plain zsh prints "no matches found")
   if [[ -n $via ]]; then
     get "$via" /api/summary summary; get "$via" /api/alerts alerts
     # Alerts joined into incidents with their triage status and note (control page 83rr-control #19); the 3D slide
     # lists the ones naming the namespace it's on. server.py ignores this file once it's 10 min old.
     get "$via" "/api/alerts/incidents?days=1&limit=100" incidents
-    rm -f "$dir"/control-*.json.tmp
+    rm -f "$dir"/control-*.json.tmp(N)
     print "{\"at\": $(date +%s), \"via\": \"$via\"}" > "$dir/_control.json"
   else
     # Keep the last good map: the slides show it with a "stale" note (server.py compares its age).
