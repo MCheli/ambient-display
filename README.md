@@ -12,7 +12,7 @@ Why not a real screen saver: the WebViewScreenSaver Homebrew cask was disabled o
 ![Cluster map](docs/screenshots/servermap-memory.png)
 ![Cluster 3D](docs/screenshots/control3d-embed.png)
 
-More: [Cluster map, Health mode](docs/screenshots/servermap-health.png), [Since deploy mode](docs/screenshots/servermap-deploy.png) (sample data). Cluster 3D is the control page's kiosk view, live.
+More: [Cluster map, Health mode](docs/screenshots/servermap-health.png), [Since deploy mode](docs/screenshots/servermap-deploy.png) (sample data). Cluster 3D is the control page's kiosk view, live, taken from the real display on 2026-12-09 (the blue ripple going out from Uptime Kuma, the namespace shown); [the card it shows when the control page can't be reached](docs/screenshots/control3d-unreachable.png).
 
 ## What it shows
 
