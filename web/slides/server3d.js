@@ -3,13 +3,16 @@
 // camera drifts between namespaces like a screensaver while a terminal-style HUD says what is what.
 //   height        memory in use (log scale, like the map's Memory mode)
 //   colour        cycles every `colourSeconds` (12): CPU, Health, Network, Since deploy (the map's ramps)
-//   pulsing ring  a pod restarting now (the control page's `restarting`, which leaves out the restarts a node
-//                 boot causes, so a reboot doesn't ring every pod): faster pulse = more restarts
-//   beam          a light beam straight up from a pod that's not ready (amber) or failing (red)
+//   red ring      fast double pulse at the foot: a pod restarting now (the control page's `restarting`, which leaves
+//                 out the restarts a node boot causes); fixed rate, the same in every colour mode
+//   teal ring     one slow ring: its workload was rolled out in the last 30 min (hexmap.js recentlyDeployed; not Job
+//                 runs, not pods the node boot recreated). Healthy, settled pods have no ring.
+//   beam         a light beam straight up from a pod that's not ready (amber) or failing (red)
 //   ◆ marker      over a namespace that alerts mentioned in the last 24 h, with the count on its label; while the
 //                 camera is on that namespace a panel lists its alerts (title, firing or recovered, when, the
 //                 triage note from the control page if someone wrote one). Privacy mode shows only the count.
 //   bright glow   the column is in the top of the colour scale (the map's glow)
+// Nothing else moves on its own (no floor sweep, no scan bands up the columns): motion always means one of these.
 // Data: source "servermap". Options: colourSeconds (12), focusSeconds (9, time per camera stop).
 // three.js r170 is vendored in web/vendor/three (MIT), so it works offline. Everything is a handful of draw calls:
 // columns, edges, rings, beams and floor pads are each one instanced draw. The render loop runs only while the slide
@@ -18,7 +21,7 @@
 import * as THREE from "../vendor/three/three.module.min.js";
 import { esc, tickHeader, privacyOn } from "../lib.js";
 import { MODES, STATUS, HEAT, FRESH, HEALTH_WORD, NO_DATA, sortedNamespaces, worldLayout, cameraStops, scaleFor, tileRgb,
-  tileT, glows, valueAt, fmt, bytes, cores, podLabel, hexToRgb } from "../hexmap.js";
+  tileT, glows, valueAt, fmt, bytes, cores, podLabel, hexToRgb, ringKind } from "../hexmap.js";
 
 const COLOURS = ["cpu", "health", "network", "deploy"];
 const HEIGHT_MAX = 6, HEIGHT_MIN = 0.22;
@@ -111,9 +114,6 @@ void main() {
   float top = step(0.5, n.y);
   float diff = 0.38 + 0.62 * max(dot(n, normalize(vec3(0.45, 0.85, 0.3))), 0.0);
   vec3 c = vCol * diff * mix(0.35 + 0.65 * vY, 1.25, top);
-  // faint horizontal scan bands climbing the sides
-  float band = 1.0 - smoothstep(0.0, 0.06, abs(fract(vW.y * 0.6 - uTime * 0.35) - 0.5) - 0.44);
-  c += vCol * band * 0.22 * (1.0 - top);
   vec3 V = normalize(uCam - vW);
   c += vCol * pow(1.0 - max(dot(n, V), 0.0), 3.0) * 0.55;
   c += vCol * vFx.x * (0.35 + 0.25 * sin(uTime * 3.0));
@@ -137,18 +137,25 @@ void main() {
   float fog = smoothstep(uFogRange.x, uFogRange.y, length(uCam - vW));
   gl_FragColor = vec4(vCol * (0.35 + 0.65 * vY) * (1.0 - fog), 1.0);
 }`;
+// aRing: rate (cycles/s), phase, how far it grows; the slow teal ring fades in and out, the red one starts bright.
 const RING_VS = `
-attribute vec2 aPos; attribute float aRate; attribute float aPhase;
-uniform float uTime; varying float vA;
+attribute vec2 aPos; attribute vec3 aRing; attribute vec3 aCol;
+uniform float uTime; varying float vA; varying vec3 vCol;
 void main() {
-  float k = fract(uTime * aRate + aPhase);
-  vA = (1.0 - k) * (1.0 - k);
-  vec3 p = position * (1.0 + k * 1.5);
+  float k = fract(uTime * aRing.x + aRing.y);
+  vA = aRing.z > 2.0 ? sin(3.14159 * k) : (1.0 - k) * (1.0 - k);
+  vCol = aCol;
+  vec3 p = position * (1.0 + k * aRing.z);
   gl_Position = projectionMatrix * viewMatrix * vec4(p.x + aPos.x, 0.04, p.z + aPos.y, 1.0);
 }`;
 const RING_FS = `
-uniform vec3 uCol; varying float vA;
-void main() { gl_FragColor = vec4(uCol * vA, 1.0); }`;
+varying float vA; varying vec3 vCol;
+void main() { gl_FragColor = vec4(vCol * vA, 1.0); }`;
+// Red: two rings 0.4 s apart, 1.25 pulses/s. Teal: one ring every 4 s, growing further (as on the control page).
+const RINGS = {
+  restarting: { col: [1, 0.3, 0.2], rate: 1.25, grow: 1.5, phases: [0, 0.5] },
+  deployed: { col: [0.15, 0.85, 0.75], rate: 0.25, grow: 2.6, phases: [0] },
+};
 const BEAM_VS = `
 attribute vec2 aPos; attribute float aBase; attribute vec3 aCol; attribute float aR;
 uniform float uTime; varying vec3 vCol; varying float vY;
@@ -188,9 +195,7 @@ void main() {
   float d = length(vW.xz - uFocus.xz);
   float fade = 1.0 - smoothstep(uFar * 0.25, uFar, d);
   float minor = grid(vW.xz / 2.0, 1.0), major = grid(vW.xz / 10.0, 1.4);
-  float r = mod(uTime * 9.0, 70.0);
-  float sweep = (1.0 - smoothstep(0.0, 1.8, abs(d - r))) * (1.0 - r / 70.0);
-  vec3 c = uBg + vec3(0.05, 0.42, 0.5) * (minor * 0.22 + major * 0.5) * fade + vec3(0.2, 0.8, 0.95) * sweep * 0.22 * fade;
+  vec3 c = uBg + vec3(0.05, 0.42, 0.5) * (minor * 0.22 + major * 0.5) * fade;
   gl_FragColor = vec4(c, 1.0);
 }`;
 
@@ -241,7 +246,8 @@ export async function render(el, d, slide) {
       <div class="row" style="margin-top:1vh"><span class="k">COLOUR</span><span class="mode"></span></div>
       <div class="row"><span class="k"></span><span class="legend"></span></div>
       <div class="s3-keys">
-        <span><i style="color:#ff5a3c">◎</i>pulsing ring at the foot = restarting now (faster = more restarts)</span>
+        <span><i style="color:#ff5a3c">◎</i>fast red ring at the foot = restarting now</span>
+        <span><i style="color:#2fd9bf">◎</i>slow teal ring = deployed in the last 30 min</span>
         <span><i style="color:#ffc24a">┃</i>light beam = not ready (amber) or failing (red)</span>
         <span><i style="color:#ffc24a">◆</i>alerts naming the namespace, last 24 h</span>
       </div>
@@ -323,24 +329,20 @@ export async function render(el, d, slide) {
     pads.frustumCulled = false; scene.add(pads);
   }
 
-  // Restart rings: two expanding rings per pod restarting now (not every pod a node reboot restarted once),
-  // pulse rate grows with the count
-  const restarting = cells.filter(c => c.pod.restarting);
-  if (restarting.length) {
-    const rp = new Float32Array(restarting.length * 4), rr = new Float32Array(restarting.length * 2), rph = new Float32Array(restarting.length * 2);
-    restarting.forEach((c, i) => {
-      for (const k of [0, 1]) {
-        const j = i * 2 + k;
-        rp[j * 2] = c.x; rp[j * 2 + 1] = c.z;
-        rr[j] = 0.25 + 0.22 * Math.log2(1 + c.pod.restarts); rph[j] = k * 0.5 + (i * 0.137) % 1;
-      }
-    });
+  // Rings (hexmap.js ringKind, the same in every colour mode): red and fast for a pod restarting now, one slow teal
+  // ring for a workload rolled out in the last 30 min; none for the rest
+  const ringList = cells.flatMap((c, i) => {
+    const kind = ringKind(c.pod, d.boot);
+    return kind ? RINGS[kind].phases.map(ph => ({ c, ring: RINGS[kind], ph: ph + (i * 0.137) % 1 })) : [];
+  });
+  if (ringList.length) {
+    const m = ringList.length, rp = new Float32Array(m * 2), rr = new Float32Array(m * 3), rc = new Float32Array(m * 3);
+    ringList.forEach(({ c, ring, ph }, j) => { rp.set([c.x, c.z], j * 2); rr.set([ring.rate, ph, ring.grow], j * 3); rc.set(ring.col, j * 3); });
     const g = keep(new THREE.InstancedBufferGeometry().copy(keep(new THREE.RingGeometry(0.92, 1.04, 6, 1, Math.PI / 2).rotateX(-Math.PI / 2))));
-    g.setAttribute("aPos", new THREE.InstancedBufferAttribute(rp, 2)); g.setAttribute("aRate", new THREE.InstancedBufferAttribute(rr, 1));
-    g.setAttribute("aPhase", new THREE.InstancedBufferAttribute(rph, 1)); g.instanceCount = restarting.length * 2;
+    g.setAttribute("aPos", new THREE.InstancedBufferAttribute(rp, 2)); g.setAttribute("aRing", new THREE.InstancedBufferAttribute(rr, 3));
+    g.setAttribute("aCol", new THREE.InstancedBufferAttribute(rc, 3)); g.instanceCount = m;
     const rings = new THREE.Mesh(g, keep(new THREE.ShaderMaterial({ vertexShader: RING_VS, fragmentShader: RING_FS,
-      uniforms: { uTime: common.uTime, uCol: { value: new THREE.Vector3(1, 0.35, 0.22) } },
-      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })));
+      uniforms: { uTime: common.uTime }, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })));
     rings.frustumCulled = false; scene.add(rings);
   }
 

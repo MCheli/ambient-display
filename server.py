@@ -777,9 +777,14 @@ def map_payload(raw: dict, alerts: dict | None, status: dict, now_ts: float, inc
                 # The control page's honest flag: a back-off now or a restart in the last hour, leaving out the
                 # restarts a node boot causes. A page without it: failing pods only, never "every pod that restarted".
                 "restarting": bool(p.get("restarting", p.get("health") == "bad")),
+                # Last restart was the node booting: the Restarts colour leaves that one out.
+                "bootRestart": bool(p.get("boot_restart")),
                 "mem": p.get("memory_bytes"), "cpu": p.get("cpu_cores"),
                 "net": None if rx is None and tx is None else (rx or 0) + (tx or 0),
                 "hostNet": bool(p.get("host_network")), "deployAge": p.get("deploy_age_seconds"),
+                # For the "just deployed" ring: when the revision rolled out (checked against the boot window), and
+                # whether it's a Job's pod (a CronJob run isn't a deploy).
+                "deployedAt": p.get("deployed_at"), "job": (p.get("owner") or "").startswith("Job/"),
             })
         names[ns.get("name")] = {ns.get("name") or "", *(ns.get("apps") or []), *(p["workload"] for p in pods)}
         namespaces.append({"name": ns.get("name"), "apps": ns.get("apps") or [], "mem": ns.get("memory_bytes"),
@@ -802,6 +807,7 @@ def map_payload(raw: dict, alerts: dict | None, status: dict, now_ts: float, inc
         "at": at, "age": round(now_ts - at) if at else None,
         "stale": bool(status.get("error")) or now_ts - at > CONTROL_STALE_S, "error": status.get("error"),
         "metricsAvailable": bool(raw.get("metrics_available")), "notes": notes,
+        "boot": {"at": raw.get("node_boot_at"), "settle": raw.get("boot_settle_seconds")},
         "totals": {
             "pods": len(every), "namespaces": len(namespaces),
             "mem": sum(p["mem"] or 0 for p in every), "cpu": sum(p["cpu"] or 0 for p in every),
