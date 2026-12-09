@@ -16,11 +16,13 @@
 // unreachable" card shows instead of a frozen frame or Chrome's error page. Reachable again: the frame is reloaded.
 import { esc, onPrivacy, privacyOn } from "../lib.js";
 
+// The frame stops 5vh above the bottom (the layers' own bottom padding), so the slide names (#pips) never cover the
+// control page's legend and status line.
 const CSS = `
-.c3-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #020507; opacity: 0;
-  pointer-events: none; transition: opacity var(--fade, 1200ms) ease; }
+.c3-frame { position: absolute; inset: 0 0 5vh 0; width: 100%; height: calc(100% - 5vh); border: 0; background: #020507;
+  opacity: 0; pointer-events: none; transition: opacity var(--fade, 1200ms) ease; }
 .c3-frame.on { opacity: 1; }
-.c3-down { position: absolute; inset: 0; display: grid; place-items: center; background: #020507; }
+.c3-down { position: absolute; inset: 0 0 5vh 0; display: grid; place-items: center; background: #020507; }
 .c3-down .card { text-align: center; padding: 4vh 5vw; border: 1px solid rgb(255 107 90 / 45%); border-radius: 1.4vh;
   background: rgb(2 12 16 / 92%); font-family: "SF Mono", Menlo, monospace; color: #a9eefc; }
 .c3-down .t { font-size: 4.2vh; font-weight: 700; color: #ff6b5a; letter-spacing: .04em; }
