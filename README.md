@@ -64,7 +64,7 @@ probe-metrics.sh (every minute) ──> ~/Library/Caches/ambient-display/metrics
   └─ probe-map.sh (twice a minute) ──> metrics/control-*.json ──> servermap source
 ```
 
-`server.py` (Python 3, stdlib plus `icalendar`, `recurring-ical-events`, `websocket-client` in `.venv`, pinned in `requirements.txt`) has one function per data source in `SOURCES`, each with a cache TTL. A background thread keeps every enabled slide's data warm so slide changes never wait (a pass every 15 s refetches whatever is past its TTL, so data on screen is at most TTL + 15 s old; To do uses 30 s, so an item an agent adds shows within 45 s).
+`server.py` (Python 3, stdlib plus `icalendar`, `recurring-ical-events`, `websocket-client` in `.venv`, pinned in `pyproject.toml` and locked in `uv.lock`) has one function per data source in `SOURCES`, each with a cache TTL. A background thread keeps every enabled slide's data warm so slide changes never wait (a pass every 15 s refetches whatever is past its TTL, so data on screen is at most TTL + 15 s old; To do uses 30 s, so an item an agent adds shows within 45 s).
 
 | Source | Gets data from |
 |---|---|
@@ -100,6 +100,8 @@ Secrets come from the read-only 1Password service account (token in the login Ke
 `data/` is git-ignored because it holds personal names and dates.
 
 ## Running
+
+Setup is one command: `make setup` (= `uv sync --frozen`, needs `brew install uv`) builds `.venv` from `uv.lock` with Homebrew's python@3.15 (`.python-version`; `pyproject.toml` prefers the system Python), and `./install.sh` runs the same sync before loading the login items. Change a dependency in `pyproject.toml`, then `make lock` and commit `uv.lock`. `make test` runs the tests, `make run` the server in the foreground.
 
 ```bash
 cd ~/repos/ambient-display && .venv/bin/python server.py        # foreground
