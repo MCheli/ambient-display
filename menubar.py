@@ -15,7 +15,7 @@ The icon is an outline monitor while idle, a filled one while the display is up,
 server or the idle watcher isn't running. Status comes from the server's /api/status, polled in the background so a
 slow answer never freezes the menu; when the server is down the idle watcher's own status file still shows.
 
-Run by the LaunchAgent com.markcheli.ambient-menubar (KeepAlive). Needs rumps (in .venv, see requirements.txt).
+Run by the LaunchAgent com.markcheli.ambient-menubar (KeepAlive). Needs rumps (in .venv, see pyproject.toml).
 """
 from __future__ import annotations
 

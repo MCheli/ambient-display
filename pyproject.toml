@@ -1,0 +1,26 @@
+[project]
+name = "ambient-display"
+version = "0.0.0"  # unused: the app's version is the VERSION file (ambient_state.version())
+description = "Home display for the Mac mini: data server, idle kiosk watcher and menu bar icon"
+requires-python = ">=3.15"
+# Exact pins so a venv rebuild can't pull a breaking major. rumps and pyobjc are macOS-only (menubar.py);
+# the markers let `uv lock` resolve and the tests run on Linux too.
+dependencies = [
+    "icalendar==7.3.0",
+    "recurring-ical-events==3.8.2",
+    "websocket-client==1.9.2",
+    "python-dateutil==2.9.0.post0",
+    "x-wr-timezone==2.0.1",
+    "tzdata==2026.5",
+    "six==1.17.0",
+    "click==8.5.0",
+    "rumps==0.4.0; sys_platform == 'darwin'",
+    "pyobjc-core==13.0; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa==13.0; sys_platform == 'darwin'",
+]
+
+[tool.uv]
+# Not a package: `uv sync` installs the dependencies into .venv (the path the launchd plists run) and nothing else.
+package = false
+# Prefer the Homebrew python@3.15 the Mac mini's .venv has always used over a uv-downloaded one.
+python-preference = "system"
