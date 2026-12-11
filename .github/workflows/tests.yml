@@ -1,0 +1,40 @@
+name: Tests
+
+# Runs the existing tests on every push to main and every PR: the Python unittest suite
+# (`make test` = `uv run --frozen python -m unittest discover -s tests`) and the node slide tests
+# (tests/*.test.mjs, node --test). Nothing in them needs macOS (fake clock, temp state dir,
+# fixtures; rumps/pyobjc are darwin-only deps that uv leaves out on Linux), so ubuntu-latest.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Node first: the Python suite also runs the .mjs files through node and skips them without it.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      # uv installs the Python in .python-version (3.15; Homebrew python@3.15 on the Mac).
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.13'
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Python tests
+        run: make test
+      - name: Node tests
+        run: node --test tests/*.test.mjs
