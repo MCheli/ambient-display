@@ -59,7 +59,7 @@ export async function render(el, data, slide) {
         <svg></svg></div>
       <div class="card mn-week"><h3>Last week <span class="sub">${weekLabel(w.week_start, w.week_end)}</span></h3>
         <div class="mn-hero" style="margin-bottom:.6vh"><div class="mn-mid">${usd(w.spending)}</div>
-          <div class="mn-note">${wkNote}<br>${w.transaction_count} purchases</div></div>
+          <div class="mn-note">${wkNote}<br>${esc(w.transaction_count)} purchases</div></div>
         <div class="mn-sec">Where it went <span style="text-transform:none;letter-spacing:0;font-weight:400">· tick = 4-week avg</span></div>
         ${w.categories.slice(0, 5).map(c => `<div class="mn-cat"><div class="row"><span>${esc(c.category)}</span>
           <span class="amt">${usd(c.total)}<small>avg ${usd(c.prior_avg)}</small></span></div>
