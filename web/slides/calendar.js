@@ -132,13 +132,13 @@ function comingUp(el, events) {
   el.querySelector(".evsub").textContent = `next 60 days${b ? ` · ${b} birthday${b > 1 ? "s" : ""}` : ""}`;
 }
 
-function forecast(wx) {
+export function forecast(wx) {
   if (!wx || !wx.daily) return `<div style="color:var(--faint)">Weather unavailable</div>`;
   const dy = wx.daily;
   return dy.time.map((t, i) => {
     const dt = new Date(t + "T12:00"), [ic] = wmo(dy.weather_code[i]);
     return `<div class="wx-day"><div class="n">${i === 0 ? "Today" : DOW[dt.getDay()]}</div><div class="i">${ic}</div>
       <div class="t">${Math.round(dy.temperature_2m_max[i])}° <span>${Math.round(dy.temperature_2m_min[i])}°</span></div>
-      <div class="p">${dy.precipitation_probability_max[i] ?? 0}% rain</div></div>`;
+      <div class="p">${Math.round(Number(dy.precipitation_probability_max?.[i]) || 0)}% rain</div></div>`;
   }).join("");
 }

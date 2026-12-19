@@ -41,13 +41,13 @@ export async function render(el, data, slide) {
   if (!document.getElementById("css-od")) document.head.insertAdjacentHTML("beforeend", `<style id="css-od">${CSS}</style>`);
   if (!data.events?.length) throw new Error("no events for today");
   const e = pick(data.events, `${data.month}-${data.day}`);
-  const ago = new Date().getFullYear() - e.year;
+  const ago = new Date().getFullYear() - Number(e.year);
   slide = { ...slide, subtitle: `${MONTHS[data.month - 1]} ${data.day} in history` };
   const rel = e.related.filter(r => r.description).slice(0, 2);
   el.innerHTML = `<div class="od-slide">${headerHtml(slide)}
     <div class="od-body">
       <div class="od-text">
-        <div class="od-when"><div class="od-year">${e.year}</div><div class="od-ago">${ago === 1 ? "1 year ago" : `${ago.toLocaleString()} years ago`}</div></div>
+        <div class="od-when"><div class="od-year">${esc(e.year)}</div><div class="od-ago">${ago === 1 ? "1 year ago" : `${ago.toLocaleString()} years ago`}</div></div>
         <div class="od-event">${esc(e.text)}</div>
         <div class="card od-about"><h3>Background</h3>
           <div class="od-title">${esc(e.title)}</div>${e.description ? `<div class="od-desc">${esc(e.description)}</div>` : ""}
@@ -55,7 +55,7 @@ export async function render(el, data, slide) {
           ${rel.length ? `<div class="od-rel">${rel.map(r => `<b>${esc(r.title)}</b> · ${esc(r.description)}`).join("<br>")}</div>` : ""}
         </div>
       </div>
-      ${e.image ? `<div class="card od-pic"><div class="bg" style="background-image:url('${esc(e.image.src)}')"></div>
+      ${e.image ? `<div class="card od-pic"><div class="bg"></div>
           <img src="${esc(e.image.src)}" alt=""${e.image.w && e.image.w < 800 ? ` style="max-width:${e.image.w * 2}px;max-height:${e.image.h * 2}px"` : ""}>
           ${e.image.title !== e.title ? `<div class="cap">${esc(e.image.title)}</div>` : ""}</div>`
         : `<div class="card od-none">No picture for this one</div>`}
@@ -67,6 +67,9 @@ export async function render(el, data, slide) {
   ex.style.webkitLineClamp = Math.max(2, Math.floor(room / parseFloat(getComputedStyle(ex).lineHeight)));
   // If the picture fails, try the full-size original, then drop the picture rather than show a broken box.
   const img = el.querySelector(".od-pic img");
+  // The blurred backdrop's address is set as a style property, not written into the markup: HTML escaping doesn't
+  // make a string safe inside CSS url().
+  el.querySelector(".od-pic .bg")?.style.setProperty("background-image", `url(${JSON.stringify(String(e.image?.src || ""))})`);
   if (img) {
     const loaded = () => new Promise(r => { if (img.complete) return r(img.naturalWidth > 0); img.onload = () => r(true); img.onerror = () => r(false); setTimeout(() => r(img.naturalWidth > 0), 6000); });
     let ok = await loaded();

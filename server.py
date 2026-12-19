@@ -533,7 +533,8 @@ def src_onthisday(opts: dict) -> dict:
     events = []
     for e in raw.get("selected", []):
         pages = [p for p in e.get("pages", []) if p.get("extract")]
-        if not e.get("year") or not pages:
+        # year must be a plain number: it goes to the page as one, and anything else isn't an event we can date
+        if type(e.get("year")) is not int or not e["year"] or not pages:
             continue
         # The feed doesn't say which linked article is the event itself; the one whose summary mentions the
         # date and year usually is ("...held on October 30, 2010"), otherwise the first link.

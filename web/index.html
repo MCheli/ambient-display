@@ -96,14 +96,21 @@ async function build(slide) {
     const handle = (await mod.render(layer, payload.data, slide)) || {};
     return { layer, slide, tick: handle.tick };
   } catch (e) {
-    layer.innerHTML = `<div class="slide-error">${slide.title || slide.id}: unavailable (${String(e.message || e).slice(0, 80)})</div>`;
+    const box = document.createElement("div");
+    box.className = "slide-error";
+    box.textContent = `${slide.title || slide.id}: unavailable (${String(e.message || e).slice(0, 80)})`;
+    layer.replaceChildren(box);
     return { layer, slide };
   }
 }
 
 function pips(list, active) {
-  document.getElementById("pips").innerHTML = list.length > 1
-    ? list.map(s => `<span class="${s.id === active.id ? "on" : ""}">${s.title || s.id}</span>`).join("") : "";
+  document.getElementById("pips").replaceChildren(...(list.length > 1 ? list : []).map(s => {
+    const pip = document.createElement("span");
+    if (s.id === active.id) pip.className = "on";
+    pip.textContent = s.title || s.id;
+    return pip;
+  }));
 }
 
 let busy = false;
