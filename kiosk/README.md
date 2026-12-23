@@ -34,8 +34,9 @@ two-copy image (AI Context note "Pi wall displays plan"), parked for now.
 `extension/` keeps two tabs open, the slideshow in front and Home Assistant warm behind it. It is an extension because
 Home Assistant refuses to be framed (`X-Frame-Options: SAMEORIGIN`) and the slideshow page can't see touches on
 another site. A page that can't load becomes a local clock page that retries; a page that stops answering is replaced
-within half a minute. Addresses and the quiet time are in `extension/config.js` (and `manifest.json`).
+within half a minute, and one stuck loading for 75 seconds or more becomes the clock page too. Addresses and the quiet time are in `extension/config.js` (and `manifest.json`).
 
 `lab/` tests it in Chromium on a virtual screen against a Home Assistant container and made-up slides: `flow.cjs`
-(start, tap, quiet return, button, server down and back, kill and restart) and `freeze.cjs` (a frozen page). Give the
-container real shared memory (`docker run --shm-size=1g`), or pages fail with ERR_INSUFFICIENT_RESOURCES.
+(start, tap, quiet return, button, server down and back, kill and restart) `freeze.cjs` (a frozen page) and `stuck.cjs`
+(a server that takes the connection and stays silent; it writes STOP or CONT to `lab/hang`, for you to send to the slides
+server as a signal). Give the container real shared memory (`docker run --shm-size=1g`), or pages fail with ERR_INSUFFICIENT_RESOURCES.

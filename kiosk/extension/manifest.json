@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Wall kiosk",
   "version": "1.0",
-  "permissions": ["tabs", "alarms", "webNavigation"],
+  "permissions": ["tabs", "alarms", "webNavigation", "storage"],
   "host_permissions": ["https://wall.ops.markcheli.com/*", "http://192.168.1.121:8123/*"],
   "background": {"service_worker": "sw.js"},
   "content_scripts": [
