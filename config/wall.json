@@ -1,0 +1,5 @@
+{
+  "_about": "The wall display (the server's copy, homelab-k8s apps/ambient-wall, wall.ops.markcheli.com): config/slides.json with only the slides listed in keep, in that file's order and with its options, so they are written once. Left out on purpose because guests can read a wall: tasks (To do), money (Spending), presence (Around the house); knowledge, because its data hands the browser a key; servermap and status are off anyway. Add an id to keep to put a slide on the wall.",
+  "base": "slides.json",
+  "keep": ["calendar", "quote", "temperature", "onthisday", "server", "server3d"]
+}

@@ -1,0 +1,11 @@
+*
+!server.py
+!ambient_state.py
+!probe-metrics.sh
+!VERSION
+!pyproject.toml
+!uv.lock
+!.python-version
+!config/slides.json
+!config/wall.json
+!web

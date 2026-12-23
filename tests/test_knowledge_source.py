@@ -131,7 +131,7 @@ class MissingSecretIsNotAskedForEveryTime(unittest.TestCase):
             runs.append(cmd)
             return mock.Mock(returncode=1, stdout="")
 
-        with mock.patch.object(server, "_op_token", lambda: "tok"), mock.patch.object(server.subprocess, "run", fake_run), \
+        with mock.patch.object(server, "_op_token", lambda: "tok"), mock.patch.object(server, "_have_op", lambda: True), mock.patch.object(server.subprocess, "run", fake_run), \
              mock.patch.object(server.time, "time", lambda: clock[0]):
             for _ in range(10):
                 self.assertIsNone(server.secret("knowledge"))
@@ -150,7 +150,7 @@ class MissingSecretIsNotAskedForEveryTime(unittest.TestCase):
             runs.append(cmd)
             return mock.Mock(returncode=0, stdout=KEY + "\n")
 
-        with mock.patch.object(server, "_op_token", lambda: "tok"), mock.patch.object(server.subprocess, "run", fake_run):
+        with mock.patch.object(server, "_op_token", lambda: "tok"), mock.patch.object(server, "_have_op", lambda: True), mock.patch.object(server.subprocess, "run", fake_run):
             self.assertEqual(server.secret("knowledge"), KEY)
             self.assertEqual(server.secret("knowledge"), KEY)
         self.assertEqual(len(runs), 1)

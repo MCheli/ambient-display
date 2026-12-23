@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  packages: read   # full mode scans this repo's own ghcr.io image (the wall server)
 
 # Only a PR's newer run cancels its older one. Runs on main (push, weekly, manual) each get
 # their own group, so a push never cancels a full scan and every pushed range gets scanned.
@@ -28,4 +29,6 @@ jobs:
     uses: MCheli/.github/.github/workflows/security.yml@main
     with:
       full: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      images: |
+        ghcr.io/mcheli/ambient-display:latest
       runner: ${{ github.event.pull_request.head.repo.fork == true && 'ubuntu-slim' || 'r630' }}   # r630 = Mark's server; fork PRs on GitHub's runners
