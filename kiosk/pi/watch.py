@@ -29,7 +29,7 @@ STRIKES = 3               # this many bad checks in a row before a restart
 COOLDOWN_S = 30 * 60      # never restart more often than this
 START_GRACE_S = 120       # a browser this young is still loading its pages
 KEEP_LINES = 60 * 24 * 60
-PAGES = ("https://wall.ops.markcheli.com/", "https://home.markcheli.com/")
+PAGES = ("https://wall.ops.markcheli.com/", "http://192.168.1.121:8123/")
 
 
 def show(prop: str) -> str:

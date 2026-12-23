@@ -10,7 +10,8 @@ OS with the desktop and automatic sign-in; the Mac mini doesn't use any of this.
     sudo /opt/wall-kiosk/kiosk/pi/install.sh <desktop user>     # then restart the Pi
     sudo /opt/wall-kiosk/kiosk/pi/uninstall.sh                  # back to the normal desktop
 
-Home Assistant needs one sign-in, once, with a user that isn't an admin; the browser's own profile keeps it.
+Home Assistant needs one sign-in, once, with a user that isn't an admin; the browser's own profile keeps it. The Pi goes
+straight to Home Assistant's address at home, so that part works without the internet.
 
 ## What runs
 

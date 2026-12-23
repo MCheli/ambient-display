@@ -15,7 +15,7 @@ setInterval(async () => {
     location.replace(to);
   } catch { /* still unreachable */ }
 }, 5000);
-// Home Assistant down with its tab in front: a tap or a minute goes back to the slides.
-const back = () => { if (to === CFG.ha) chrome.runtime.sendMessage("close"); };
-addEventListener("click", back);
-setInterval(() => { if (document.visibilityState === "visible") back(); }, 60000);
+// A tap goes to the other page, as on the pages themselves. Home Assistant's waiting page also gives way by itself.
+const other = () => chrome.runtime.sendMessage(to === CFG.ha ? "close" : "open");
+addEventListener("click", other);
+if (to === CFG.ha) setInterval(() => { if (document.visibilityState === "visible") other(); }, 60000);
