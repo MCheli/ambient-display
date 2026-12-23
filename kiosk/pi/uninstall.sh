@@ -10,5 +10,6 @@ rm -f "$home"/.config/systemd/user/wall-{browser,watch}.service "$home/.config/s
 as_user daemon-reload
 systemctl disable --now wall-nightly.timer wall-check.timer
 rm -f /etc/systemd/system/wall-{nightly,check}.{service,timer} /etc/systemd/system.conf.d/wall-kiosk.conf
+rm -rf /usr/local/lib/wall-kiosk
 systemctl daemon-reload
 echo "removed; the code is still in /opt/wall-kiosk"

@@ -34,6 +34,8 @@ if git -C "$app" fetch --quiet origin main; then
   new=$(git -C "$app" rev-parse origin/main)
   if [[ $new == "$old" ]]; then
     say "wall screen: already newest (${old:0:7})"
+  elif ! git -C "$app" cat-file -e "$new:kiosk/pi/install.sh"; then
+    say "wall screen: ${new:0:7} has no kiosk/pi/install.sh, staying on ${old:0:7}"
   elif [[ $new == "$(cat "$state/bad" 2>/dev/null)" ]]; then
     say "wall screen: ${new:0:7} failed here before, staying on ${old:0:7}"
   else

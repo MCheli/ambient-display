@@ -48,10 +48,19 @@ def fields(path: str) -> dict[str, int]:
 
 
 def browser_pids() -> list[int]:
-    try:
-        return [int(p) for p in Path("/sys/fs/cgroup" + show("ControlGroup") + "/cgroup.procs").read_text().split()]
-    except OSError:
-        return []
+    """The browser and everything it started. By parent and not by cgroup: Chromium moves its main process into a
+    scope of its own."""
+    children: dict[int, list[int]] = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            children.setdefault(int(stat.read_text().rpartition(")")[2].split()[1]), []).append(int(stat.parent.name))
+        except OSError:
+            pass   # the process ended meanwhile
+    main = int(show("MainPID") or 0)
+    found = [main] if main else []
+    for pid in found:
+        found += children.get(pid, [])
+    return found
 
 
 def sample() -> dict:

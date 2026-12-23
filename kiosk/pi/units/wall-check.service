@@ -5,4 +5,4 @@ ConditionPathExists=/var/lib/wall-kiosk/previous
 
 [Service]
 Type=oneshot
-ExecStart=/opt/wall-kiosk/kiosk/pi/check.sh
+ExecStart=/usr/local/lib/wall-kiosk/check.sh

@@ -6,6 +6,6 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/opt/wall-kiosk/kiosk/pi/nightly.sh
+ExecStart=/usr/local/lib/wall-kiosk/nightly.sh
 ExecStopPost=/usr/bin/systemctl --no-block reboot
 TimeoutStartSec=90min
