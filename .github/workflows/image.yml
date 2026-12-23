@@ -1,0 +1,105 @@
+name: Image
+
+# The wall server's image (Dockerfile; MCheli/homelab-k8s apps/ambient-wall runs it at wall.ops.markcheli.com).
+# Pull requests build it and smoke-test it without pushing. A push to main, the weekly rebuild (fresh base, OS
+# fixes without a code change) and a manual run on main publish ghcr.io/mcheli/ambient-display (:latest and the
+# short sha) only after the tests pass; Argo CD Image Updater follows the digest behind :latest.
+# The Mac mini doesn't use any of this: it runs the checkout itself (install.sh, LaunchAgents).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 8 * * 5'   # Friday 08:00 UTC, before Saturday's security sweep
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Jobs run on the self-hosted runners on Mark's R630 (label r630). A pull request from a fork runs on GitHub's
+# runners instead, so an outside contributor's code never runs on the server (MCheli/.github README).
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  image:
+    needs: tests
+    runs-on: ${{ github.event.pull_request.head.repo.fork == true && 'ubuntu-latest' || 'r630' }}
+    timeout-minutes: 20
+    # On the job, not the workflow: the called tests.yml names its own group after this workflow.
+    concurrency:
+      group: image-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build (loaded for the smoke test)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ambient-display:ci
+          build-args: GIT_SHA=${{ github.sha }}
+          pull: ${{ github.event_name == 'schedule' }}
+          no-cache: ${{ github.event_name == 'schedule' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test (serves the six wall slides, refuses the others, no op/security, non-root)
+        run: |
+          docker run -d --name wall -p 127.0.0.1:18765:8765 --read-only --tmpfs /tmp \
+            -e AMBIENT_ALLOWED_HOSTS=wall.ops.markcheli.com ambient-display:ci
+          for _ in $(seq 1 30); do curl -sf -H 'Host: 127.0.0.1:8765' http://127.0.0.1:18765/healthz && break; sleep 1; done
+          docker logs wall
+          H='Host: wall.ops.markcheli.com'
+          curl -sf -H "$H" http://127.0.0.1:18765/api/config | python3 -c 'import json,sys; ids=[s["id"] for s in json.load(sys.stdin)["slides"]]; print(ids); assert ids == ["calendar","quote","temperature","onthisday","server","server3d"], ids'
+          for id in tasks money presence knowledge; do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' -H "$H" http://127.0.0.1:18765/api/slide/$id)" = 404 ]
+          done
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://127.0.0.1:18765/api/config)" = 421 ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -H "$H" http://127.0.0.1:18765/)" = 200 ]
+          [ "$(docker exec wall id -u)" = 10001 ]
+          docker exec wall sh -c '! command -v op && ! command -v security && ! command -v git'
+          docker rm -f wall
+          docker image inspect -f 'image size: {{.Size}} bytes' ambient-display:ci
+      - if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: env.PUBLISH == 'true'
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/mcheli/ambient-display
+          tags: |
+            type=sha,prefix=
+            type=raw,value=latest,enable={{is_default_branch}}
+      - if: env.PUBLISH == 'true'
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: GIT_SHA=${{ github.sha }}
+          pull: ${{ github.event_name == 'schedule' }}
+          no-cache: ${{ github.event_name == 'schedule' }}
+          cache-from: type=gha
+      - if: env.PUBLISH == 'true'
+        name: Image digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          echo "### Published" >> "$GITHUB_STEP_SUMMARY"
+          echo "Digest: \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$TAGS" | sed 's/^/- `/; s/$/`/' >> "$GITHUB_STEP_SUMMARY"

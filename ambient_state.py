@@ -96,7 +96,10 @@ def version() -> str:
 
 
 def commit() -> str:
-    """Short git commit of the checkout, or "unknown". /usr/bin/git because launchd gives these processes no PATH."""
+    """Short git commit of the checkout, or "unknown". /usr/bin/git because launchd gives these processes no PATH.
+    AMBIENT_COMMIT (set in the wall server's image, which has no git) wins."""
+    if os.environ.get("AMBIENT_COMMIT"):
+        return os.environ["AMBIENT_COMMIT"][:7]
     try:
         out = subprocess.run(["/usr/bin/git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
                              capture_output=True, text=True, timeout=5)

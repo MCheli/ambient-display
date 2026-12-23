@@ -22,6 +22,19 @@ Secrets come from the 1Password vault "Agents" through `op read`, using the read
 service account token in the login Keychain (OP_SERVICE_ACCOUNT_TOKEN). They are kept in
 memory only and never logged. Every source fails soft: an error goes back to the page,
 which shows it on that slide only.
+
+Settings from the environment (all optional; unset = the Mac mini's behaviour, unchanged). The wall server
+(MCheli/homelab-k8s apps/ambient-wall, README "Wall server") sets them:
+  AMBIENT_HOST            address to listen on (default 127.0.0.1)
+  AMBIENT_PORT            port (default 8765)
+  AMBIENT_CONFIG          slideshow file, relative to this folder or absolute (default config/slides.json)
+  AMBIENT_ALLOWED_HOSTS   comma list of extra names the page may be opened by (Host header), e.g.
+                          "wall.ops.markcheli.com"; their http:// and https:// origins may POST too. An entry
+                          written as an origin ("https://wall.ops.markcheli.com") adds just that origin and its host
+  AMBIENT_SECRET_<NAME>   a secret's value (NAME = a SECRETS key upper-cased: HA, ICS_PERSONAL, ...), used before
+                          `op`. Without it and without `op` (Linux) the secret is just missing: no `security`, no `op`
+  AMBIENT_PROMETHEUS_URL  the "server" slide queries this Prometheus itself (the queries in probe-metrics.sh)
+                          instead of reading the files that probe leaves in AMBIENT_METRICS_DIR
 """
 from __future__ import annotations
 
@@ -35,6 +48,7 @@ import re
 import socketserver
 import statistics
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -47,8 +61,34 @@ import ambient_state as st
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 DATA = ROOT / "data"
-CONFIG = ROOT / "config" / "slides.json"
-HOST, PORT = "127.0.0.1", int(os.environ.get("AMBIENT_PORT", "8765"))
+
+
+def settings(env=None) -> dict:
+    """The environment settings (see the top of this file), defaults = the Mac mini's."""
+    env = os.environ if env is None else env
+    hosts, origins = set(), set()
+    for item in (env.get("AMBIENT_ALLOWED_HOSTS") or "").split(","):
+        item = item.strip().rstrip("/")
+        if not item:
+            continue
+        if "://" in item:
+            origins.add(item)
+            hosts.add(urllib.parse.urlparse(item).netloc)
+        else:
+            hosts.add(item)
+            origins.update({f"http://{item}", f"https://{item}"})
+    cfg = Path(env.get("AMBIENT_CONFIG") or "config/slides.json")
+    return {"host": env.get("AMBIENT_HOST") or "127.0.0.1", "port": int(env.get("AMBIENT_PORT") or "8765"),
+            "config": cfg if cfg.is_absolute() else ROOT / cfg,
+            "hosts": hosts, "origins": origins,
+            "prometheus": (env.get("AMBIENT_PROMETHEUS_URL") or "").rstrip("/")}
+
+
+_SETTINGS = settings()
+CONFIG = _SETTINGS["config"]
+HOST, PORT = _SETTINGS["host"], _SETTINGS["port"]
+EXTRA_HOSTS, EXTRA_ORIGINS = _SETTINGS["hosts"], _SETTINGS["origins"]   # besides 127.0.0.1/localhost:PORT
+PROMETHEUS_URL = _SETTINGS["prometheus"]
 TZ = ZoneInfo("America/New_York")
 OP = "/opt/homebrew/bin/op"
 
@@ -94,9 +134,15 @@ def _op_token() -> str | None:
     tok = os.environ.get("OP_SERVICE_ACCOUNT_TOKEN")
     if tok:
         return tok
+    if sys.platform != "darwin":   # the login Keychain is a Mac thing; elsewhere there is no `security` to ask
+        return None
     r = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", "OP_SERVICE_ACCOUNT_TOKEN", "-w"],
                        capture_output=True, text=True)
     return r.stdout.strip() or None
+
+
+def _have_op() -> bool:
+    return os.path.exists(OP)
 
 
 def secret(name: str) -> str | None:
@@ -104,7 +150,13 @@ def secret(name: str) -> str | None:
     SECRET_RETRY_S so callers that run often (/api/config every 5 s) don't spawn `op` every time."""
     if _secrets.get(name):
         return _secrets[name]
+    env_val = (os.environ.get(f"AMBIENT_SECRET_{name.upper()}") or "").strip()
+    if env_val:   # the wall server's pod: from a Kubernetes Secret (External Secrets, 1Password Agents)
+        return env_val
     if time.time() - _secret_missing.get(name, 0) < SECRET_RETRY_S:
+        return None
+    if not _have_op():   # no 1Password CLI here (Linux): the secret is missing, quietly
+        _secret_missing[name] = time.time()
         return None
     tok = _op_token()
     if not tok:
@@ -153,8 +205,17 @@ def today() -> dt.date:
     return now().date()
 
 
-def load_config() -> dict:
-    return json.loads(CONFIG.read_text())
+def load_config(path: Path | None = None) -> dict:
+    """The slideshow file. One that names a "base" file and a "keep" list of slide ids (config/wall.json) is that
+    base file with only those slides, in the base's order; its other keys replace the base's."""
+    path = path or CONFIG
+    cfg = json.loads(path.read_text())
+    if "base" not in cfg:
+        return cfg
+    base = load_config(path.parent / cfg["base"])
+    keep = set(cfg.get("keep") or [])
+    extra = {k: v for k, v in cfg.items() if k not in ("base", "keep")}
+    return {**base, **extra, "slides": [s for s in base.get("slides", []) if s.get("id") in keep]}
 
 
 STARTED = str(int(time.time()))
@@ -619,14 +680,68 @@ METRICS = Path(os.environ.get("AMBIENT_METRICS_DIR") or Path.home() / "Library/C
 DISK_LABELS = {"/": "System", "/data": "Data", "/storage": "Storage", "/mnt/nas": "NAS"}
 
 
+PROBE_METRICS = ROOT / "probe-metrics.sh"
+_prom_last: dict[str, dict] = {}   # query name -> last good answer (AMBIENT_PROMETHEUS_URL), like the probe's files
+
+
+def prometheus_queries(script: Path = PROBE_METRICS) -> tuple[dict[str, str], dict[str, str]]:
+    """The "server" slide's (instant, range) Prometheus queries, read from probe-metrics.sh so the list lives in
+    one place: its `instant=( ... )` and `range=( ... )` zsh arrays of `name 'query'` / `name "query"` lines, with
+    $NET filled in."""
+    text = script.read_text()
+    net = re.search(r"^NET='([^']*)'", text, re.M).group(1)
+
+    def block(name):
+        body = re.search(rf"^{name}=\((.*?)^\)", text, re.M | re.S).group(1)
+        out = {}
+        for line in body.splitlines():
+            m = re.fullmatch(r"\s*(\w+)\s+(?:'([^']*)'|\"([^\"]*)\")\s*", line)
+            if m:
+                out[m.group(1)] = m.group(2) if m.group(2) is not None else m.group(3).replace("$NET", net)
+        return out
+    return block("instant"), block("range")
+
+
+def prometheus_fetch(base: str = "", now_ts: float | None = None) -> tuple[dict, dict]:
+    """What probe-metrics.sh does, from Python (the wall server; no Local Network privacy in a pod): every query
+    against `base` (AMBIENT_PROMETHEUS_URL, no login in-cluster). A failed query keeps its last good answer.
+    Returns (status like _status.json, name -> the API's JSON)."""
+    base = base or PROMETHEUS_URL
+    end = int(now_ts or time.time())
+    instant, ranges = prometheus_queries()
+    jobs = [(k, "query", {"query": q}) for k, q in instant.items()] + [
+        (k, "query_range", {"query": q, "start": end - 3 * 3600, "end": end, "step": 60}) for k, q in ranges.items()]
+    failed = 0
+    for name, ep, params in jobs:
+        try:
+            d = json.loads(get(f"{base}/api/v1/{ep}?{urllib.parse.urlencode(params)}", timeout=15))
+            if d.get("status") != "success":
+                raise ValueError("not success")
+            _prom_last[name] = d
+        except Exception:
+            failed += 1
+    if failed == len(jobs):
+        return {"error": "Prometheus unreachable", "at": end}, _prom_last
+    return {"at": end, "failed": failed}, _prom_last
+
+
 def src_server(opts: dict) -> dict:
     """83rr-poweredge stats from the Prometheus query results probe-metrics.sh leaves in METRICS
-    (LaunchAgent com.markcheli.ambient-metrics, every minute; see that script for why it's separate)."""
-    status = json.loads((METRICS / "_status.json").read_text())
+    (LaunchAgent com.markcheli.ambient-metrics, every minute; see that script for why it's separate),
+    or, with AMBIENT_PROMETHEUS_URL set, from the same queries asked here (prometheus_fetch)."""
+    fetched = None
+    if PROMETHEUS_URL:
+        status, fetched = prometheus_fetch()
+    else:
+        status = json.loads((METRICS / "_status.json").read_text())
     if status.get("error"):
         raise RuntimeError(status["error"])
 
     def res(name):
+        if fetched is not None:
+            if name not in fetched:
+                raise RuntimeError(f"no Prometheus answer for {name}")
+            return fetched[name]["data"]["result"]
         return json.loads((METRICS / f"{name}.json").read_text())["data"]["result"]
 
     def one(name):
@@ -1003,7 +1118,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _bad_host(self) -> bool:
         # Refuse any other Host so a web page can't DNS-rebind its name to 127.0.0.1 and read the slide data.
-        if self.headers.get("Host", "") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
+        # AMBIENT_ALLOWED_HOSTS adds the wall server's name (behind the edge nginx).
+        host = self.headers.get("Host", "")
+        if host in (f"127.0.0.1:{PORT}", f"localhost:{PORT}") or host in EXTRA_HOSTS:
             return False
         self._json({"error": "bad host"}, 421)
         return True
@@ -1012,7 +1129,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Browsers send Origin on every POST; refuse one from another site so a page open elsewhere on this Mac
         # can't post to the API (a simple cross-site POST needs no preflight). No Origin = a local script or test.
         origin = self.headers.get("Origin")
-        if origin is None or origin in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
+        if origin is None or origin in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}") or origin in EXTRA_ORIGINS:
             return False
         self._json({"error": "bad origin"}, 403)
         return True
@@ -1093,7 +1210,8 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     threading.Thread(target=warmer, daemon=True).start()
-    log.info("ambient-display %s (%s) serving %s on http://%s:%d/", VERSION, COMMIT, WEB, HOST, PORT)
+    log.info("ambient-display %s (%s) serving %s on http://%s:%d/ (config %s%s)", VERSION, COMMIT, WEB, HOST, PORT,
+             CONFIG.name, ", Prometheus direct" if PROMETHEUS_URL else "")
     Server((HOST, PORT), Handler).serve_forever()
 
 
