@@ -62,9 +62,10 @@ const CSS = `
   .cal-slide .cals { grid-template-rows: 1fr; } .cal-slide .small, .cal-slide .monthnote, .cal-slide .bigdate .yr { display: none; }
   .cal-slide .bigdate, .cal-slide .nowweather { white-space: nowrap; }
   .cal-slide .d { font-size: 3.6vh; } .cal-slide .dow { font-size: 2.6vh; } .cal-slide .cal h2 { font-size: 4vh; }
-  .cal-slide .ev { font-size: 3.6vh; grid-template-columns: 14vw 1fr; } .cal-slide .ev .when { font-size: 2.9vh; } .cal-slide .ev .tag { display: none; }
+  .cal-slide .ev { font-size: 3.6vh; grid-template-columns: 17vw 1fr; } .cal-slide .ev .when { font-size: 2.9vh; } .cal-slide .ev .tag { display: none; }
   .cal-slide .right { grid-template-rows: 1.15fr 1fr; } .cal-slide .right .card h3 { font-size: 2.6vh; } .cal-slide .divider { font-size: 2.4vh; }
-  .cal-slide .wx-day .n { font-size: 2.7vh; } .cal-slide .wx-day .t { font-size: 3vh; } .cal-slide .wx-day .p { font-size: 2.1vh; white-space: nowrap; } .cal-slide .nowweather { font-size: 3.2vh; }
+  .cal-slide .wx-days { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .5vw; } .cal-slide .wx-day { padding: 1.4vh .1vw; }
+  .cal-slide .wx-day .n { font-size: 2.7vh; } .cal-slide .wx-day .t { font-size: 3vh; } .cal-slide .wx-day .p { font-size: 2vh; white-space: nowrap; } .cal-slide .nowweather { font-size: 3.2vh; }
 }
 `;
 
