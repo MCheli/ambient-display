@@ -58,7 +58,8 @@ jobs:
           for _ in $(seq 1 30); do curl -sf -H 'Host: 127.0.0.1:8765' http://127.0.0.1:18765/healthz && break; sleep 1; done
           docker logs wall
           H='Host: wall.ops.markcheli.com'
-          curl -sf -H "$H" http://127.0.0.1:18765/api/config | python3 -c 'import json,sys; ids=[s["id"] for s in json.load(sys.stdin)["slides"]]; print(ids); assert ids == ["calendar","quote","temperature","onthisday","server","server3d"], ids'
+          curl -sf -o config.json -H "$H" http://127.0.0.1:18765/api/config
+          python3 -c 'import json; ids=[s["id"] for s in json.load(open("config.json"))["slides"]]; print(ids); assert ids == ["calendar","quote","temperature","onthisday","server","server3d"], ids'
           for id in tasks money presence knowledge; do
             [ "$(curl -s -o /dev/null -w '%{http_code}' -H "$H" http://127.0.0.1:18765/api/slide/$id)" = 404 ]
           done
@@ -66,6 +67,7 @@ jobs:
           [ "$(curl -s -o /dev/null -w '%{http_code}' -H "$H" http://127.0.0.1:18765/)" = 200 ]
           [ "$(docker exec wall id -u)" = 10001 ]
           docker exec wall sh -c '! command -v op && ! command -v security && ! command -v git'
+          docker exec wall python -c 'import ssl, sys, zoneinfo; zoneinfo.ZoneInfo("America/New_York"); print(sys.version, ssl.OPENSSL_VERSION)'
           docker rm -f wall
           docker image inspect -f 'image size: {{.Size}} bytes' ambient-display:ci
       - if: env.PUBLISH == 'true'
