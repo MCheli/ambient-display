@@ -13,6 +13,7 @@ echo "$user" > "$state/user"
 
 need=()
 for c in chromium git python3; do command -v "$c" >/dev/null || need+=("$c"); done
+[[ -n $(fc-list ":charset=1f382" 2>/dev/null) ]] || need+=(fonts-noto-color-emoji)   # weather and birthday signs
 (( ${#need[@]} == 0 )) || { apt-get update; apt-get install -y "${need[@]}"; }
 
 # The slides' address is only for this house and isn't in public DNS.

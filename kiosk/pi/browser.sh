@@ -4,12 +4,20 @@
 # remote debugging        local only (127.0.0.1); watch.py uses it to see that the browser still answers
 # starts on an empty page so the extension runs before the two real pages load, and can catch one that fails
 here=$(dirname "$(readlink -f "$0")")
-profile="$HOME/.local/share/wall-kiosk/profile"
-mkdir -p "$profile"
+home="$HOME/.local/share/wall-kiosk"
+
+# Chromium keeps its own copy of an extension's scripts until the version number changes, so run a copy whose version
+# is made from what the files say. An update then takes effect at the next start.
+rm -rf "$home/extension"
+mkdir -p "$home/profile"
+cp -r "$here/../extension" "$home/extension"
+sum=$(cat "$here"/../extension/* | cksum | cut -d' ' -f1)
+sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"1.$((sum / 65536)).$((sum % 65536))\"/" "$home/extension/manifest.json"
+
 exec chromium \
   --kiosk --start-fullscreen --ozone-platform=wayland \
-  --user-data-dir="$profile" --password-store=basic \
-  --load-extension="$here/../extension" --disable-extensions-except="$here/../extension" \
+  --user-data-dir="$home/profile" --password-store=basic \
+  --load-extension="$home/extension" --disable-extensions-except="$home/extension" \
   --remote-debugging-port=9222 \
   --no-first-run --noerrdialogs --disable-infobars --hide-crash-restore-bubble \
   --disable-features=Translate --disable-pinch --overscroll-history-navigation=0 \
