@@ -41,21 +41,29 @@ chrome.webNavigation.onErrorOccurred.addListener(d => {
 });
 
 // Watchdog, every 30 s: a page that stops answering (frozen, crashed) is replaced, and the slides come to the front.
+// One that is still loading after 75 s (the server took the connection and went quiet) becomes the waiting page.
+const STUCK_MS = 75000;
 const answers = tab => Promise.race([
   chrome.tabs.sendMessage(tab.id, "ping").then(r => r === "pong", () => false),
   new Promise(done => setTimeout(() => done(false), 5000)),
 ]);
 const check = async () => {
   const tabs = await ensure();
+  const {loading = {}} = await chrome.storage.session.get("loading");   // tab id -> since when; survives this worker's naps
   for (const which of ["slides", "ha"]) {
     const tab = tabs[which];
-    if ((tab.url || "").startsWith(WAITING) || tab.status === "loading") continue;
+    if ((tab.url || "").startsWith(WAITING)) continue;
+    const stuck = tab.status === "loading";
+    if (!stuck) delete loading[tab.id];
+    else if (Date.now() - (loading[tab.id] ??= Date.now()) < STUCK_MS) continue;
     if (await answers(tab) || await answers(tab)) continue;
-    console.warn("not answering, replacing", which);
-    const fresh = await chrome.tabs.create({url: CFG[which], active: false});
+    console.warn(stuck ? "stuck loading, replacing" : "not answering, replacing", which);
+    const fresh = await chrome.tabs.create({url: stuck ? waitingFor(CFG[which], "stuck loading") : CFG[which], active: false});
     if (tab.active) await chrome.tabs.update(which === "slides" ? fresh.id : tabs.slides.id, {active: true});
     await chrome.tabs.remove(tab.id).catch(() => {});
+    delete loading[tab.id];
   }
+  await chrome.storage.session.set({loading});
 };
 chrome.alarms.create("check", {periodInMinutes: 0.5});
 chrome.alarms.onAlarm.addListener(check);
