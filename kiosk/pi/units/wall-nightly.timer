@@ -1,0 +1,8 @@
+[Unit]
+Description=Wall screen updates and restart at 4 AM
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+
+[Install]
+WantedBy=timers.target

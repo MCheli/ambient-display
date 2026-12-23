@@ -1,0 +1,8 @@
+[Unit]
+Description=Wall screen check, two minutes after each start
+
+[Timer]
+OnBootSec=2min
+
+[Install]
+WantedBy=timers.target

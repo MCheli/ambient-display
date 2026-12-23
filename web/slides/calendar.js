@@ -57,6 +57,15 @@ const CSS = `
 .cal-slide .wx-day .t { font-size: 2.4vh; font-variant-numeric: tabular-nums; }
 .cal-slide .wx-day .t span { color: var(--faint); }
 .cal-slide .wx-day .p { font-size: 1.6vh; color: var(--accent); }
+/* Small wall screens (10-inch, 600 to 800 px high): one month instead of three, and bigger small print. */
+@media (max-height: 820px) and (orientation: landscape) {
+  .cal-slide .cals { grid-template-rows: 1fr; } .cal-slide .small, .cal-slide .monthnote, .cal-slide .bigdate .yr { display: none; }
+  .cal-slide .bigdate, .cal-slide .nowweather { white-space: nowrap; }
+  .cal-slide .d { font-size: 3.6vh; } .cal-slide .dow { font-size: 2.6vh; } .cal-slide .cal h2 { font-size: 4vh; }
+  .cal-slide .ev { font-size: 3.6vh; grid-template-columns: 14vw 1fr; } .cal-slide .ev .when { font-size: 2.9vh; } .cal-slide .ev .tag { display: none; }
+  .cal-slide .right { grid-template-rows: 1.15fr 1fr; } .cal-slide .right .card h3 { font-size: 2.6vh; } .cal-slide .divider { font-size: 2.4vh; }
+  .cal-slide .wx-day .n { font-size: 2.7vh; } .cal-slide .wx-day .t { font-size: 3vh; } .cal-slide .wx-day .p { font-size: 2.1vh; white-space: nowrap; } .cal-slide .nowweather { font-size: 3.2vh; }
+}
 `;
 
 export async function render(el, data, slide) {

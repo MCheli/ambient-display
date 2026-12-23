@@ -1,0 +1,10 @@
+[Unit]
+Description=Wall screen check, every minute
+
+[Timer]
+OnStartupSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

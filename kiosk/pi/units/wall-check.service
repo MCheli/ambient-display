@@ -1,0 +1,8 @@
+# System unit: after a code update, keep it or go back (check.sh).
+[Unit]
+Description=Wall screen check after an update
+ConditionPathExists=/var/lib/wall-kiosk/previous
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/wall-kiosk/check.sh

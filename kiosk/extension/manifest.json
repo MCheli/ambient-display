@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Wall kiosk",
+  "version": "1.0",
+  "permissions": ["tabs", "alarms", "webNavigation"],
+  "host_permissions": ["https://wall.ops.markcheli.com/*", "http://192.168.1.121:8123/*"],
+  "background": {"service_worker": "sw.js"},
+  "content_scripts": [
+    {"matches": ["https://wall.ops.markcheli.com/*"], "js": ["slides.js"], "run_at": "document_start"},
+    {"matches": ["http://192.168.1.121:8123/*"], "js": ["config.js", "ha.js"], "run_at": "document_start"}
+  ]
+}

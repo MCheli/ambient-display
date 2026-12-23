@@ -1,0 +1,9 @@
+# User unit: one memory and health check (watch.py).
+[Unit]
+Description=Wall screen memory log and health check
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/wall-kiosk.env
+ExecStart=/opt/wall-kiosk/kiosk/pi/watch.py
+TimeoutStartSec=180

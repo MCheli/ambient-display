@@ -1,0 +1,8 @@
+const {chromium}=require('playwright');(async()=>{const b=await chromium.launch();
+const WX={current:{temperature_2m:34,weather_code:3,apparent_temperature:28},daily:{time:[0,1,2,3,4,5].map(i=>new Date(Date.now()+i*864e5).toISOString().slice(0,10)),weather_code:[3,71,0,2,61,1],temperature_2m_max:[38,33,35,41,44,39],temperature_2m_min:[24,20,19,27,33,28],precipitation_probability_max:[10,70,5,10,80,15]}};
+const q=process.env.Q||'';const tag=process.env.TAG||'now';
+const sizes=(process.env.SIZES||'1024x600,1280x800,800x480,720x1280').split(',');const ids=(process.env.IDS||'calendar,temperature,tasks,presence,money,server,onthisday,quote').split(',');
+await Promise.all(sizes.map(async z=>{const[w,h]=z.split('x').map(Number);const c=await b.newContext({viewport:{width:w,height:h},timezoneId:'America/New_York'});await c.route('**/api.open-meteo.com/**',r=>r.fulfill({json:WX}));
+for(const id of ids){const p=await c.newPage();await p.goto(`http://127.0.0.1:8765/?slide=${id}${q}`);await p.waitForTimeout(1200);
+const m=await p.evaluate(()=>{const o=[];const vw=innerWidth,vh=innerHeight;let min=99,small=0,tot=0,over=0;for(const e of document.querySelectorAll('.layer *')){const t=[...e.childNodes].filter(n=>n.nodeType==3&&n.textContent.trim()).map(n=>n.textContent).join('');if(!t)continue;const r=e.getBoundingClientRect();if(!r.width)continue;const f=parseFloat(getComputedStyle(e).fontSize);tot++;if(f<14)small++;min=Math.min(min,f);if(r.right>vw+1||r.bottom>vh+1||e.scrollWidth>e.clientWidth+2&&e.clientWidth)over++;}return{min:+min.toFixed(1),under14:small,tot,clipped:over}});
+console.log(z,id,JSON.stringify(m));await p.screenshot({path:`/shots/${tag}-${z}-${id}.png`});await p.close();}}));await b.close()})()

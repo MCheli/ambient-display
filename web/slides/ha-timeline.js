@@ -25,6 +25,9 @@ const CSS = `
 .tl-card .nowline { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 3 5; }
 .tl-key { display: flex; gap: 1.6vw; font-size: 1.8vh; color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 400; }
 .tl-key span { display: inline-flex; align-items: center; gap: .5vw; }
+/* Small wall screens: the chart's text sizes are pixels, so they shrink with the row height. */
+.tl-card.compact .name { font-size: 15px; } .tl-card.compact .state { font-size: 15px; } .tl-card.compact .axis { font-size: 15px; }
+.tl-card.compact .group { font-size: 13px; } .tl-card.compact .count { display: none; } .tl-card.compact .place { font-size: 12px; }
 .tl-key i { width: 2.2vh; height: 1vh; border-radius: .5vh; display: inline-block; }
 `;
 
@@ -56,9 +59,10 @@ export async function render(el, data, slide) {
 function draw(svg, data, color, words) {
   const W = Math.max(600, svg.clientWidth || svg.getBoundingClientRect().width), H = Math.max(300, svg.clientHeight || svg.getBoundingClientRect().height);
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  const pad = { l: 300, r: 210, t: 6, b: 40 };
+  const compact = innerHeight <= 820; svg.closest(".tl-card").classList.toggle("compact", compact);
+  const pad = compact ? { l: 170, r: 110, t: 0, b: 26 } : { l: 300, r: 210, t: 6, b: 40 };
   const nRows = data.groups.reduce((n, g) => n + g.rows.length, 0), nGroups = data.groups.length;
-  const groupGap = 46, rowH = Math.min(64, (H - pad.t - pad.b - nGroups * groupGap) / Math.max(1, nRows));
+  const groupGap = compact ? 22 : 46, rowH = Math.min(64, (H - pad.t - pad.b - nGroups * groupGap) / Math.max(1, nRows));
   const barH = Math.max(10, Math.round(rowH * 0.46));
   const t0 = data.start, t1 = data.end, plotW = W - pad.l - pad.r;
   const x = t => pad.l + (t - t0) / (t1 - t0) * plotW;
@@ -69,16 +73,16 @@ function draw(svg, data, color, words) {
   const h0 = new Date(t0 * 1000); h0.setMinutes(0, 0, 0); h0.setHours(h0.getHours() + 1);
   while (h0.getHours() % 2) h0.setHours(h0.getHours() + 1);
   for (let t = h0.getTime() / 1000; t <= t1 - 1200; t += 7200) {
-    g += `<line class="grid" x1="${x(t)}" x2="${x(t)}" y1="${pad.t}" y2="${bottom + 6}"/><text class="axis" x="${x(t)}" y="${bottom + 32}" text-anchor="middle">${fmtHour(t)}</text>`;
+    g += `<line class="grid" x1="${x(t)}" x2="${x(t)}" y1="${pad.t}" y2="${bottom + 6}"/><text class="axis" x="${x(t)}" y="${bottom + (compact ? 20 : 32)}" text-anchor="middle">${fmtHour(t)}</text>`;
   }
   let y = pad.t;
   data.groups.forEach((grp, gi) => {
     y += groupGap;
-    g += `<text class="group" x="0" y="${y - 14}">${esc(grp.label)}</text>`;
+    g += `<text class="group" x="0" y="${y - (compact ? 5 : 14)}">${esc(grp.label)}</text>`;
     const w = words(gi);
     for (const r of grp.rows) {
       const cy = y + rowH / 2;
-      g += `<text class="name" x="0" y="${cy + 9}">${esc(r.label)}</text>`;
+      g += `<text class="name" x="0" y="${cy + (compact ? 5 : 9)}">${esc(r.label)}</text>`;
       g += `<line class="track" x1="${pad.l}" x2="${pad.l + plotW}" y1="${cy}" y2="${cy}"/>`;
       if (r.kind === "location") {
         const places = [...new Set(r.spans.map(sp => sp[2]).filter(s => !["home", "not_home", "unavailable", "unknown"].includes(s)))];
@@ -88,10 +92,10 @@ function draw(svg, data, color, words) {
           const xa = x(a), wd = Math.max(4, x(b) - xa), away = s === "not_home", h = away ? 4 : barH;
           g += `<rect x="${xa.toFixed(1)}" y="${cy - h / 2}" width="${wd.toFixed(1)}" height="${h}" rx="${Math.min(4, wd / 2)}" fill="${away ? "var(--faint)" : color(s)}"/>`;
           const name = w[s] || s;
-          if (!away && wd > name.length * 10.5 + 20) g += `<text class="place" x="${(xa + wd / 2).toFixed(1)}" y="${cy + 6}" text-anchor="middle">${esc(name)}</text>`;
+          if (!away && wd > name.length * 10.5 + 20) g += `<text class="place" x="${(xa + wd / 2).toFixed(1)}" y="${cy + (compact ? 4 : 6)}" text-anchor="middle">${esc(name)}</text>`;
         }
         const st = r.state;
-        g += `<text class="state on" x="${W - pad.r + 24}" y="${cy + 2}">${esc(w[st] || st || "—")}</text>`;
+        g += `<text class="state on" x="${W - pad.r + 24}" y="${cy + (compact ? 5 : 2)}">${esc(w[st] || st || "—")}</text>`;
         g += `<text class="count" x="${W - pad.r + 24}" y="${cy + 24}">${st === "home" ? "home" : "away"} since ${fmtTime(r.spans.at(-1)?.[0], data.start)}</text>`;
         y += rowH;
         continue;
@@ -103,7 +107,7 @@ function draw(svg, data, color, words) {
         g += `<rect x="${xa.toFixed(1)}" y="${cy - barH / 2}" width="${wd.toFixed(1)}" height="${barH}" rx="${Math.min(4, wd / 2)}" fill="${fill}"/>`;
       }
       const on = ACTIVE.has(r.state);
-      g += `<text class="state ${on ? "on" : "off"}" x="${W - pad.r + 24}" y="${cy + 2}">${esc(w[r.state] || r.state || "—")}</text>`;
+      g += `<text class="state ${on ? "on" : "off"}" x="${W - pad.r + 24}" y="${cy + (compact ? 5 : 2)}">${esc(w[r.state] || r.state || "—")}</text>`;
       g += `<text class="count" x="${W - pad.r + 24}" y="${cy + 24}">${r.events ? `${r.events}× · ${r.activeMinutes < 90 ? r.activeMinutes + " min" : (r.activeMinutes / 60).toFixed(1) + " h"}` : "quiet"}</text>`;
       y += rowH;
     }
