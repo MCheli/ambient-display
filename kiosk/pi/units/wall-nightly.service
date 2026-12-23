@@ -1,0 +1,11 @@
+# System unit: updates, then a full restart of the Pi. The restart happens even if the updates fail or hang.
+[Unit]
+Description=Wall screen nightly updates and restart
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/wall-kiosk/kiosk/pi/nightly.sh
+ExecStopPost=/usr/bin/systemctl --no-block reboot
+TimeoutStartSec=90min
