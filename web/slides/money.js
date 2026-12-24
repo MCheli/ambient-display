@@ -30,6 +30,8 @@ const CSS = `
 .mn-buy .m { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mn-buy .d { font-size: 1.6vh; color: var(--faint); margin-top: .2vh; }
 .mn-buy .amt { font-variant-numeric: tabular-nums; font-weight: 500; }
+/* A 10-inch wall screen: the smallest print would be under 14 px. */
+@media (max-height: 820px) and (orientation: landscape) { .mn-sec, .mn-cat .amt small, .mn-buy .d { font-size: 1.95vh; } }
 `;
 
 const monthName = ym => MONTHS[Number(ym.slice(5, 7)) - 1];

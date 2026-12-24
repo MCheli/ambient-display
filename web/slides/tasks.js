@@ -28,6 +28,11 @@ const CSS = `
 .tk-more { color: var(--faint); font-size: calc(var(--tk-size) * .7); }
 .tk-more::before { visibility: hidden; }
 .tk-empty { flex: 1; display: flex; align-items: center; color: var(--faint); font-size: calc(var(--tk-size) * .9); padding-bottom: 2vh; }
+/* A 10-inch wall screen: the ages, statuses and counts would be 9 to 11 px. */
+@media (max-height: 820px) and (orientation: landscape) {
+  .tk-age { font-size: calc(var(--tk-size) * .72); } .tk-age .st { font-size: .95em; letter-spacing: .04em; }
+  .tk-count { font-size: 2.1vh; }
+}
 `;
 
 const STATUS = { in_progress: "in progress", blocked: "blocked" };   // "open" is the default and says nothing
