@@ -1,5 +1,6 @@
 {
-  "_about": "The home display's slideshow. Slides play in this order; set enabled false to skip one, private true to leave it out while privacy mode (menu bar) is on. 'type' picks web/slides/<type>.js, 'source' picks a data source in server.py (SOURCES), 'options' go to both. Edits are picked up within a minute, no restart needed.",
+  "_about": "The home display's slideshow. Slides play in this order; set enabled false to skip one, private true to leave it out while privacy mode is on (privacyEntity, one toggle in Home Assistant for the whole house). 'type' picks web/slides/<type>.js, 'source' picks a data source in server.py (SOURCES), 'options' go to both. Edits are picked up within a minute, no restart needed.",
+  "privacyEntity": "input_boolean.privacy_mode",
   "defaultSeconds": 30,
   "transitionMs": 800,
   "slides": [
