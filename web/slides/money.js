@@ -31,7 +31,8 @@ const CSS = `
 .mn-buy .d { font-size: 1.6vh; color: var(--faint); margin-top: .2vh; }
 .mn-buy .amt { font-variant-numeric: tabular-nums; font-weight: 500; }
 /* A 10-inch wall screen: the smallest print would be under 14 px. */
-@media (max-height: 820px) and (orientation: landscape) { .mn-sec, .mn-cat .amt small, .mn-buy .d { font-size: 1.95vh; } }
+@media (max-height: 820px) and (orientation: landscape) { .mn-sec, .mn-cat .amt small, .mn-buy .d { font-size: 1.95vh; }
+  .mn-pace svg { overflow: visible; } .mn-sec { margin: 1.4vh 0 .8vh; } .mn-cat { margin-bottom: .8vh; } .mn-buy { padding: .6vh 0; } }
 `;
 
 const monthName = ym => MONTHS[Number(ym.slice(5, 7)) - 1];
@@ -72,6 +73,9 @@ export async function render(el, data, slide) {
       </div>
     </div></div>`;
   tickHeader(el);
+  // On a 10-inch wall screen the week's card can be a row too long: leave the last purchase out rather than cut it.
+  const week = el.querySelector(".mn-week");
+  if (innerHeight <= 820) while (week.scrollHeight > week.clientHeight + 1 && week.querySelectorAll(".mn-buy").length > 1) week.lastElementChild.remove();
 
   const svg = el.querySelector(".mn-pace svg");
   const { top, ticks } = niceTicks(Math.max(p.last_month_total, p.this_total));
