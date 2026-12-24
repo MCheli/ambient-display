@@ -62,7 +62,7 @@ jobs:
           curl -sf -o config.json -H "$H" http://127.0.0.1:18765/api/config
           python3 -c 'import json; ids=[s["id"] for s in json.load(open("config.json"))["slides"]]; print(ids); assert ids == ["calendar","quote","temperature","tasks","onthisday","knowledge","presence","money","server","server3d"], ids'
           curl -sf -H "$H" http://127.0.0.1:18765/api/slide/knowledge | tee knowledge.json
-          ! grep -q smoke-test-key knowledge.json
+          if grep -q smoke-test-key knowledge.json; then exit 1; fi
           for id in servermap status; do
             [ "$(curl -s -o /dev/null -w '%{http_code}' -H "$H" http://127.0.0.1:18765/api/slide/$id)" = 404 ]
           done
