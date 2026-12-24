@@ -9,6 +9,8 @@ ExecStartPre=/bin/sh -c 'until [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do sl
 ExecStart=/opt/wall-kiosk/kiosk/pi/browser.sh
 Restart=always
 RestartSec=5
+# The default of 1024 open files per process is what a slow leak in a page ran into (Dec 2026): no more pictures.
+LimitNOFILE=65536
 TimeoutStartSec=infinity
 TimeoutStopSec=20
 

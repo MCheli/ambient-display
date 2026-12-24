@@ -1,5 +1,11 @@
 // On Home Assistant: answer the watchdog, show the way back, and go back by itself after a quiet spell.
-chrome.runtime.onMessage.addListener((m, _, reply) => { if (m === "ping") reply("pong"); });
+// Answer the watchdog, but in front only once a new picture was drawn: a page can stop drawing while its code runs on.
+chrome.runtime.onMessage.addListener((m, _, reply) => {
+  if (m !== "ping") return false;
+  if (document.visibilityState !== "visible") reply("pong");
+  else requestAnimationFrame(() => reply("pong"));
+  return true;   // the reply comes with the next picture, or never
+});
 
 const quiet = () => Number(sessionStorage.kioskQuietMs) || CFG.quietMs;   // the test sets a short one
 let last = Date.now();

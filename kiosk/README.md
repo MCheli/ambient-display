@@ -18,7 +18,7 @@ straight to Home Assistant's address at home, so that part works without the int
 | Unit | Runs as | Does |
 |---|---|---|
 | `wall-browser.service` | desktop user | Chromium in full screen with `extension/`, started again whenever it ends |
-| `wall-watch.timer` | desktop user | every minute: logs memory, restarts the browser if it grows too big or stops answering |
+| `wall-watch.timer` | desktop user | every minute: logs memory, restarts the browser if it grows too big, opens too many files, stops answering or stops drawing |
 | `wall-nightly.timer` | root | 4 AM: system updates, newest `main` of this repo, then a restart of the whole Pi |
 | `wall-check.timer` | root | 2 min after a start: keeps last night's code only if the screen works, otherwise goes back |
 | watchdog | systemd | the Pi's hardware watchdog restarts it if the whole system hangs |
@@ -33,10 +33,11 @@ two-copy image (AI Context note "Pi wall displays plan"), parked for now.
 
 `extension/` keeps two tabs open, the slideshow in front and Home Assistant warm behind it. It is an extension because
 Home Assistant refuses to be framed (`X-Frame-Options: SAMEORIGIN`) and the slideshow page can't see touches on
-another site. A page that can't load becomes a local clock page that retries; a page that stops answering is replaced
-within half a minute, and one stuck loading for 75 seconds or more becomes the clock page too. Addresses and the quiet time are in `extension/config.js` (and `manifest.json`).
+another site. A page that can't load becomes a local clock page that retries; a page that stops answering or
+stops drawing is replaced within a minute, and one stuck loading for 75 seconds or more becomes the clock page too. Addresses and the quiet time are in `extension/config.js` (and `manifest.json`).
 
 `lab/` tests it in Chromium on a virtual screen against a Home Assistant container and made-up slides: `flow.cjs`
-(start, tap, quiet return, button, server down and back, kill and restart) `freeze.cjs` (a frozen page) and `stuck.cjs`
+(start, tap, quiet return, button, server down and back, kill and restart), `freeze.cjs` (a frozen page) and `stuck.cjs`
 (a server that takes the connection and stays silent; it writes STOP or CONT to `lab/hang`, for you to send to the slides
-server as a signal). Give the container real shared memory (`docker run --shm-size=1g`), or pages fail with ERR_INSUFFICIENT_RESOURCES.
+server as a signal). `frozen.cjs` stops the browser's graphics process, so pages run on without drawing; it needs
+`--privileged` and a copy of `pi/watch.py` for the test addresses as `lab/watch_test.py`. Give the container real shared memory (`docker run --shm-size=1g`), or pages fail with ERR_INSUFFICIENT_RESOURCES.
