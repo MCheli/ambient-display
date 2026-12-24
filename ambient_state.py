@@ -3,8 +3,8 @@
 Everything lives as plain files in ~/Library/Application Support/ambient-display/ (AMBIENT_STATE_DIR overrides it,
 for tests), so each process works without the others and nothing new listens on a port:
 
-    state.json   {"privacy": bool}   written by the menu bar, read by the server on every use (privacy mode; off
-                                     when the file is missing or unreadable, see PRIVACY_DEFAULT)
+    state.json   {"privacy": bool}   privacy mode when no house-wide switch is set (tests, a copy without Home
+                                     Assistant); off when the file is missing or unreadable, see PRIVACY_DEFAULT
     kiosk.json   what the idle watcher is doing (showing or not, since when, last reason), plus a heartbeat
     show-now     a start request from the menu bar; the idle watcher consumes it and opens the display early
 
@@ -21,7 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 SHOW_NOW_MAX_AGE_S = 30  # a start request older than this is stale (e.g. made while the watcher was down): ignored
 KIOSK_STALE_S = 90       # the watcher writes kiosk.json at least every 30 s; older than this = watcher not running
-PRIVACY_DEFAULT = False  # privacy mode until someone picks it in the menu bar (state.json missing, unreadable or silent)
+PRIVACY_DEFAULT = False  # privacy mode while state.json is missing, unreadable or silent
+HOUSE_STALE_S = 300      # Home Assistant silent this long: the private slides are hidden until it answers again
 
 
 def use_dir(path) -> None:
@@ -55,7 +56,33 @@ def write_json(path: Path, obj: dict) -> None:
 
 
 # --------------------------------------------------------------- privacy ----
+# Privacy mode is one switch for the whole house, a toggle in Home Assistant (slides.json "privacyEntity"), which the
+# server reads every few seconds and reports here. The transcriber follows the same toggle.
+_house: dict = {"entity": "", "on": None, "at": 0.0}   # on: the last answer (None = none yet), at: time.monotonic()
+
+
+def follow_house(entity: str | None) -> None:
+    """Take privacy mode from this Home Assistant toggle from now on; empty = from state.json."""
+    _house.update(entity=entity or "", on=None, at=0.0)
+
+
+def house_entity() -> str:
+    return _house["entity"]
+
+
+def house_answer(on: bool) -> None:
+    _house.update(on=bool(on), at=time.monotonic())
+
+
+def house_known() -> bool:
+    """False when there is no answer yet, or none for HOUSE_STALE_S."""
+    return _house["on"] is not None and time.monotonic() - _house["at"] <= HOUSE_STALE_S
+
+
 def privacy_on() -> bool:
+    """With a house toggle: its last answer, through short gaps; without a usable answer, private."""
+    if _house["entity"]:
+        return _house["on"] if house_known() else True
     return bool(read_json(STATE).get("privacy", PRIVACY_DEFAULT))
 
 

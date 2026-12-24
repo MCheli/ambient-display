@@ -7,7 +7,8 @@
     Slides: 8 in rotation
     ----
     Start display now          leaves a request the idle watcher picks up within 2 s
-    Privacy mode               hides slides marked "private" (To do, Spending) from the slideshow
+    Privacy mode               the whole house's toggle in Home Assistant: hides slides marked "private" (To do,
+                               Spending) on every display and stops the transcriber listening
     ----
     Open slideshow preview / Open logs
 
@@ -94,6 +95,7 @@ class AmbientMenu(rumps.App):
         self.poller.start()
         self.local_version = f"{st.version()} ({st.commit()})"
         self.asked_at = 0.0
+        self.privacy_failed_at = 0.0   # the last privacy click that didn't reach Home Assistant
         self.shown_icon = ICONS["idle"]
         rumps.Timer(self.refresh, 1.0).start()
 
@@ -105,14 +107,22 @@ class AmbientMenu(rumps.App):
         self.poller.wake.set()
 
     def toggle_privacy(self, _):
-        st.set_privacy(not st.privacy_on())
-        self.poller.wake.set()
-        self.refresh(None)
+        on = not (self.poller.latest or {}).get("privacy", False)
+
+        def send():   # off the main thread: Home Assistant may take a few seconds, or not answer
+            try:
+                req = urllib.request.Request(URL + "api/privacy", data=json.dumps({"on": on}).encode(), method="POST")
+                urllib.request.urlopen(req, timeout=12).read()
+            except Exception:
+                self.privacy_failed_at = time.time()
+            self.poller.wake.set()
+
+        threading.Thread(target=send, daemon=True).start()
 
     # ---------------------------------------------------------------- display
     def refresh(self, _):
         s = self.poller.latest
-        privacy = st.privacy_on()  # read the file directly: right even when the server is down
+        privacy = bool((s or {}).get("privacy"))
         self.i_privacy.state = 1 if privacy else 0
         kiosk = (s or {}).get("kiosk") or st.read_json(st.KIOSK)
         alive = time.time() - kiosk.get("heartbeat", 0) < st.KIOSK_STALE_S if kiosk else False
@@ -124,7 +134,10 @@ class AmbientMenu(rumps.App):
             n = s.get("slides", {}).get("enabled", 0)
             hidden = f", {', '.join(private)} hidden" if privacy and private else ""
             self.i_slides.title = f"Slides: {n - (len(private) if privacy else 0)} in rotation{hidden}"
-            self.i_privacy.title = f"Privacy mode (hide {', '.join(private)})" if private else "Privacy mode"
+            unreachable = not s.get("privacy_known", True) or time.time() - self.privacy_failed_at < 20
+            self.i_privacy.title = ("Privacy mode (Home Assistant isn't answering)" if unreachable else
+                                    f"Privacy mode, whole house (hide {', '.join(private)})" if private else
+                                    "Privacy mode, whole house")
         else:
             self.i_version.title = f"Ambient display {self.local_version}"
             self.i_server.title = "Server: not answering (see Open logs)"

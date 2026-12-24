@@ -8,7 +8,9 @@ Serves web/ on http://127.0.0.1:8765/ plus:
   POST /api/key            the page saw Space (skip slide); GET returns when, for idle_kiosk.py
   POST /api/showing        the page reports the slide it just put on screen
 
-Privacy mode (ambient_state.privacy_on(), toggled from the menu bar) leaves slides marked "private": true out of
+  POST /api/privacy        {"on": bool} from the Mac's menu bar: flips the house-wide toggle in Home Assistant
+
+Privacy mode (ambient_state.privacy_on(), one toggle in Home Assistant for the whole house) leaves slides marked "private": true out of
 /api/config, refuses their data and stops warming them, so nothing from them reaches the screen while it's on.
 /api/config also carries "_privacy" for slides that stay on but show less in privacy mode (the knowledge slide).
 A slide whose source needs a secret that isn't in the vault (REQUIRES) is left out of /api/config quietly.
@@ -38,6 +40,8 @@ Settings from the environment (all optional; unset = the Mac mini's behaviour, u
   AMBIENT_KNOWLEDGE_PROXY the knowledge app's address as this server reaches it. When set, the page gets the
                           knowledge slide from this server (/ambient and the few paths that page needs, see
                           knowledge_proxy) and the key stays here; unset, the browser opens the app itself with it
+  AMBIENT_PRIVACY_ENTITY  the Home Assistant toggle privacy mode follows, instead of "privacyEntity" in the slideshow
+                          file; set but empty = follow none, privacy mode is state.json's (previews, tests)
 """
 from __future__ import annotations
 
@@ -195,11 +199,56 @@ def get(url: str, headers: dict | None = None, timeout: float = 15.0) -> bytes:
         return r.read()
 
 
-def ha_get(path: str) -> object:
+def ha_get(path: str, timeout: float = 30) -> object:
     tok = secret("ha")
     if not tok:
         raise RuntimeError("no Home Assistant token")
-    return json.loads(get(f"{HA_URL}{path}", {"Authorization": f"Bearer {tok}"}, timeout=30))
+    return json.loads(get(f"{HA_URL}{path}", {"Authorization": f"Bearer {tok}"}, timeout=timeout))
+
+
+PRIVACY_EVERY = 3   # seconds between reads of the house-wide privacy toggle
+
+
+def privacy_entity(env=None) -> str:
+    env = os.environ if env is None else env
+    if "AMBIENT_PRIVACY_ENTITY" in env:
+        return env["AMBIENT_PRIVACY_ENTITY"].strip()
+    return load_config().get("privacyEntity") or ""
+
+
+def privacy_once() -> None:
+    """Read the toggle once. Anything but a plain on or off (Home Assistant starting, no such toggle) is no answer."""
+    state = ha_get(f"/api/states/{st.house_entity()}", timeout=5).get("state")
+    if state in ("on", "off"):
+        st.house_answer(state == "on")
+
+
+def privacy_set(on: bool) -> None:
+    """Flip the toggle for the whole house, then read it back."""
+    tok = secret("ha")
+    if not tok:
+        raise RuntimeError("no Home Assistant token")
+    req = urllib.request.Request(f"{HA_URL}/api/services/input_boolean/turn_{'on' if on else 'off'}",
+                                 data=json.dumps({"entity_id": st.house_entity()}).encode(), method="POST",
+                                 headers={"User-Agent": "ambient-display/1.0", "Authorization": f"Bearer {tok}",
+                                          "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        r.read()
+    privacy_once()
+
+
+def privacy_follower() -> None:
+    known = None
+    while True:
+        try:
+            privacy_once()
+        except Exception as e:
+            log.debug("privacy toggle not read: %s", type(e).__name__)
+        if st.house_known() != known:
+            known = st.house_known()
+            log.info("privacy toggle %s: %s", st.house_entity(),
+                     "answering" if known else "no answer, private slides hidden until there is one")
+        time.sleep(PRIVACY_EVERY)
 
 
 def now() -> dt.datetime:
@@ -252,7 +301,7 @@ def status() -> dict:
         kiosk["alive"] = time.time() - kiosk.get("heartbeat", 0) < st.KIOSK_STALE_S
     return {
         "version": VERSION, "commit": COMMIT, "started": int(STARTED), "uptime": int(time.time() - int(STARTED)),
-        "privacy": st.privacy_on(),
+        "privacy": st.privacy_on(), "privacy_known": not st.house_entity() or st.house_known(),
         "slides": {"enabled": len(on), "private": [s.get("title") or s["id"] for s in on if st.is_private(s)]},
         "showing": _showing, "kiosk": kiosk,
     }
@@ -1247,6 +1296,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/key":
             _last_key = time.time()
             return self._json({"ok": True})
+        if path == "/api/privacy":
+            # Only the Mac's own menu bar. The wall has no login, so whoever opens it can't change the house;
+            # its button is on the Home Assistant dashboard behind the tap.
+            if HOST not in ("127.0.0.1", "localhost"):
+                return self._json({"error": "not here"}, 403)
+            try:
+                on = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 256)))["on"]
+                if not isinstance(on, bool):
+                    raise ValueError
+            except Exception:
+                return self._json({"error": "bad body"}, 400)
+            try:
+                if st.house_entity():
+                    privacy_set(on)
+                else:
+                    st.set_privacy(on)
+            except Exception as e:
+                return self._json({"error": type(e).__name__}, 502)
+            return self._json({"privacy": st.privacy_on()})
         if path == "/api/showing":
             try:
                 body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)) or b"{}")
@@ -1273,6 +1341,9 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    st.follow_house(privacy_entity())
+    if st.house_entity():
+        threading.Thread(target=privacy_follower, daemon=True).start()
     threading.Thread(target=warmer, daemon=True).start()
     log.info("ambient-display %s (%s) serving %s on http://%s:%d/ (config %s%s)", VERSION, COMMIT, WEB, HOST, PORT,
              CONFIG.name, ", Prometheus direct" if PROMETHEUS_URL else "")

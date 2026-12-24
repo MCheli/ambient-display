@@ -55,6 +55,7 @@ jobs:
         run: |
           docker run -d --name wall -p 127.0.0.1:18765:8765 --read-only --tmpfs /tmp \
             -e AMBIENT_SECRET_KNOWLEDGE=kn_smoke-test-key -e AMBIENT_KNOWLEDGE_PROXY=http://127.0.0.1:1 \
+            -e AMBIENT_PRIVACY_ENTITY= \
             -e AMBIENT_ALLOWED_HOSTS=wall.ops.markcheli.com ambient-display:ci
           for _ in $(seq 1 30); do curl -sf -H 'Host: 127.0.0.1:8765' http://127.0.0.1:18765/healthz && break; sleep 1; done
           docker logs wall
