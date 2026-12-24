@@ -51,16 +51,19 @@ jobs:
           no-cache: ${{ github.event_name == 'schedule' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Smoke test (serves the six wall slides, refuses the others, no op/security, non-root)
+      - name: Smoke test (serves the wall's slides, refuses the others, keeps the knowledge key, no op/security, non-root)
         run: |
           docker run -d --name wall -p 127.0.0.1:18765:8765 --read-only --tmpfs /tmp \
+            -e AMBIENT_SECRET_KNOWLEDGE=kn_smoke-test-key -e AMBIENT_KNOWLEDGE_PROXY=http://127.0.0.1:1 \
             -e AMBIENT_ALLOWED_HOSTS=wall.ops.markcheli.com ambient-display:ci
           for _ in $(seq 1 30); do curl -sf -H 'Host: 127.0.0.1:8765' http://127.0.0.1:18765/healthz && break; sleep 1; done
           docker logs wall
           H='Host: wall.ops.markcheli.com'
           curl -sf -o config.json -H "$H" http://127.0.0.1:18765/api/config
-          python3 -c 'import json; ids=[s["id"] for s in json.load(open("config.json"))["slides"]]; print(ids); assert ids == ["calendar","quote","temperature","onthisday","server","server3d"], ids'
-          for id in tasks money presence knowledge; do
+          python3 -c 'import json; ids=[s["id"] for s in json.load(open("config.json"))["slides"]]; print(ids); assert ids == ["calendar","quote","temperature","tasks","onthisday","knowledge","presence","money","server","server3d"], ids'
+          curl -sf -H "$H" http://127.0.0.1:18765/api/slide/knowledge | tee knowledge.json
+          ! grep -q smoke-test-key knowledge.json
+          for id in servermap status; do
             [ "$(curl -s -o /dev/null -w '%{http_code}' -H "$H" http://127.0.0.1:18765/api/slide/$id)" = 404 ]
           done
           [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://127.0.0.1:18765/api/config)" = 421 ]
