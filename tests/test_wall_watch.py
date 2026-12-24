@@ -1,5 +1,6 @@
 """kiosk/pi/watch.py on made-up numbers: when it restarts the wall screen's browser, and when it leaves it alone."""
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
@@ -14,7 +15,8 @@ spec.loader.exec_module(watch)
 
 def row(**over):
     return {"time": "2026-01-01 00:00", "pi_up_min": 60, "browser_up_min": 50, "free_mb": 6000, "browser_mb": 600,
-            "biggest_process_mb": 200, "processes": 12, "swap_mb": 0, "temp_c": 45, **over}
+            "biggest_process_mb": 200, "processes": 12, "swap_mb": 0, "temp_c": 45,
+            "open_files": 200, **over}
 
 
 @unittest.skipUnless(Path("/proc/uptime").exists(), "Linux only")
@@ -54,9 +56,39 @@ class Check(unittest.TestCase):
         self.assertEqual(self.run_checks(5, healthy=False, browser_up_min=0), 0)
         self.assertEqual(self.run_checks(3, healthy=False), 1)
 
+    def test_too_many_open_files_restart(self):
+        self.assertEqual(self.run_checks(3, open_files=30000), 1)
+
+    def test_a_log_from_before_a_new_column_goes_on(self):
+        log = self.state / "memory.csv"
+        log.write_text("time,browser_mb\r\n2026-01-01 00:00,500\r\n")
+        self.run_checks(1)
+        lines = log.read_text().splitlines()
+        self.assertEqual((lines[0], len(lines)), (",".join(watch.FIELDS), 3))
+
     def test_cooldown_does_not_survive_a_boot(self):
         (self.state / "watch.json").write_text(json.dumps({"strikes": 2, "restarted_at": 1e9, "boot": "another"}))
         self.assertEqual(self.run_checks(1, healthy=False), 1)
+
+
+class Healthy(unittest.TestCase):
+    """The pages as the browser lists them, and whether the one in front draws."""
+
+    def healthy(self, urls, draws, screen_on=True):
+        pages = json.dumps([{"type": "page", "url": u, "webSocketDebuggerUrl": u} for u in urls]).encode()
+        with mock.patch.object(watch.urllib.request, "urlopen") as get, mock.patch.object(watch, "screen_on", lambda: screen_on), \
+                mock.patch.object(watch, "ask", lambda url, code: draws.get(url, False)):
+            get.return_value.__enter__.return_value = io.BytesIO(pages)
+            return watch.healthy()
+
+    def test_one_page_in_front_has_to_draw(self):
+        slides, ha = watch.PAGES
+        self.assertTrue(self.healthy([slides, ha], {slides: True}))
+        self.assertTrue(self.healthy([slides, ha], {ha: True}))
+        self.assertFalse(self.healthy([slides, ha], {}))              # Dec 23, 2026: the picture stood still
+        self.assertFalse(self.healthy([slides, ha], {slides: None}))
+        self.assertTrue(self.healthy([slides, ha], {}, screen_on=False))
+        self.assertFalse(self.healthy([slides], {slides: True}))
 
 
 if __name__ == "__main__":

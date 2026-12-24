@@ -1,5 +1,11 @@
 // On the slideshow: answer the watchdog, and turn a tap anywhere into "open Home Assistant".
-chrome.runtime.onMessage.addListener((m, _, reply) => { if (m === "ping") reply("pong"); });
+// Answer the watchdog, but in front only once a new picture was drawn: a page can stop drawing while its code runs on.
+chrome.runtime.onMessage.addListener((m, _, reply) => {
+  if (m !== "ping") return false;
+  if (document.visibilityState !== "visible") reply("pong");
+  else requestAnimationFrame(() => reply("pong"));
+  return true;   // the reply comes with the next picture, or never
+});
 
 // A clear sheet over the whole page takes the touch, because a slide can hold another site's page
 // (the 3D cluster map) and a touch in there never reaches this one.
