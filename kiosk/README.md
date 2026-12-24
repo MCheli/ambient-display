@@ -40,4 +40,5 @@ stops drawing is replaced within a minute, and one stuck loading for 75 seconds 
 (start, tap, quiet return, button, server down and back, kill and restart), `freeze.cjs` (a frozen page) and `stuck.cjs`
 (a server that takes the connection and stays silent; it writes STOP or CONT to `lab/hang`, for you to send to the slides
 server as a signal). `frozen.cjs` stops the browser's graphics process, so pages run on without drawing; it needs
-`--privileged` and a copy of `pi/watch.py` for the test addresses as `lab/watch_test.py`. Give the container real shared memory (`docker run --shm-size=1g`), or pages fail with ERR_INSUFFICIENT_RESOURCES.
+`--privileged` and a copy of `pi/watch.py` for the test addresses as `lab/watch_test.py`. `fds.cjs` counts the open files
+of the pages over 48 slide changes (steady is right). Give the container real shared memory (`docker run --shm-size=1g`), or pages fail with ERR_INSUFFICIENT_RESOURCES.

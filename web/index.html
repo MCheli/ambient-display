@@ -113,6 +113,10 @@ function pips(list, active) {
   }));
 }
 
+// An answer nobody reads keeps one of the page's open files in Chromium until the page is reloaded. At one per slide the
+// wall screen ran out after 10 hours and stopped drawing (Dec 2026), so always read or cancel it.
+const drop = r => r.body?.cancel();
+
 let busy = false;
 async function next() {
   if (busy) return;                        // a slide change is already under way (e.g. Space pressed mid-fade)
@@ -140,13 +144,13 @@ async function advance() {
   pips(list, slide);
   current.tick?.();
   // Tell the server what's on screen, for the menu bar.
-  fetch("/api/showing", { method: "POST", body: JSON.stringify({ id: slide.id, title: slide.title || slide.id }) }).catch(() => {});
+  fetch("/api/showing", { method: "POST", body: JSON.stringify({ id: slide.id, title: slide.title || slide.id }) }).then(drop).catch(() => {});
   timer = setTimeout(next, (slide.seconds || config.defaultSeconds || 30) * 1000);
 }
 
 // Space skips to the next slide. Every Space press and release is reported to the server so the idle
 // watcher (idle_kiosk.py) knows that input was this and keeps the display up instead of closing it.
-const reportKey = () => fetch("/api/key", { method: "POST" }).catch(() => {});
+const reportKey = () => fetch("/api/key", { method: "POST" }).then(drop).catch(() => {});
 document.addEventListener("keydown", e => {
   if (e.code !== "Space") return;
   e.preventDefault(); reportKey();
