@@ -20,6 +20,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -125,14 +126,13 @@ DRAWS = """document.visibilityState === "visible" && new Promise(done => {
 
 def ask(address: str, code: str):
     """The value of a piece of JavaScript in a page, over the browser's local debugging port; None if there's no answer."""
-    host, _, path = address.removeprefix("ws://").partition("/")
-    name, _, port = host.partition(":")
+    at = urllib.parse.urlsplit(address)   # 127.0.0.1 only
     message = json.dumps({"id": 1, "method": "Runtime.evaluate",
                           "params": {"expression": code, "awaitPromise": True, "returnByValue": True}}).encode()
     try:
-        with socket.create_connection((name, int(port)), timeout=10) as s, s.makefile("rb") as answer:
+        with socket.create_connection((at.hostname, at.port), timeout=10) as s, s.makefile("rb") as answer:
             key = base64.b64encode(os.urandom(16)).decode()
-            s.sendall(f"GET /{path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            s.sendall(f"GET {at.path} HTTP/1.1\r\nHost: {at.netloc}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                       f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n".encode())
             if b" 101 " not in answer.readline():
                 return None
