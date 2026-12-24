@@ -1,10 +1,13 @@
 """The wall server's settings (1.7.0): everything is opt-in by environment variable and the defaults are the Mac mini's.
-Also: config/wall.json has none of the slides left off the wall (and the server 404s them), secrets from the
+Also: config/wall.json has every slide the Mac shows, privacy mode hides the private ones there too, the knowledge
+page comes through the server without its key (1.8.0), secrets from the
 environment before `op`, no `security`/`op` on Linux, and the "server" slide's Prometheus queries read from
 probe-metrics.sh and asked directly.
 
     .venv/bin/python -m unittest discover -s tests
 """
+import http.client
+import http.server
 import json
 import socket
 import sys
@@ -23,8 +26,9 @@ import ambient_state as st  # noqa: E402
 import server  # noqa: E402
 
 WALL = ROOT / "config" / "wall.json"
-WALL_IDS = ["calendar", "quote", "temperature", "onthisday", "server", "server3d"]
-LEFT_OUT = ["tasks", "money", "presence", "knowledge", "servermap", "status"]
+WALL_IDS = ["calendar", "quote", "temperature", "tasks", "onthisday", "knowledge", "presence", "money", "server", "server3d"]
+LEFT_OUT = ["servermap", "status"]
+KEY = "kn_real-key-for-tests"
 
 
 class Settings(unittest.TestCase):
@@ -33,7 +37,7 @@ class Settings(unittest.TestCase):
         self.assertEqual(s["host"], "127.0.0.1")
         self.assertEqual(s["port"], 8765)
         self.assertEqual(s["config"], ROOT / "config" / "slides.json")
-        self.assertEqual((s["hosts"], s["origins"], s["prometheus"]), (set(), set(), ""))
+        self.assertEqual((s["hosts"], s["origins"], s["prometheus"], s["knowledge_proxy"]), (set(), set(), "", ""))
 
     def test_overrides(self):
         s = server.settings({"AMBIENT_HOST": "0.0.0.0", "AMBIENT_PORT": "9000", "AMBIENT_CONFIG": "config/wall.json",
@@ -48,13 +52,12 @@ class Settings(unittest.TestCase):
 
 
 class WallConfig(unittest.TestCase):
-    def test_wall_has_only_the_six(self):
+    def test_wall_has_every_slide_the_mac_shows(self):
         cfg = server.load_config(WALL)
         ids = [s["id"] for s in cfg["slides"]]
-        self.assertEqual(sorted(ids), sorted(WALL_IDS))
-        for bad in LEFT_OUT:
-            self.assertNotIn(bad, ids)
-        self.assertFalse(any(s.get("source") in ("tasks", "money", "ha_timeline", "knowledge") for s in cfg["slides"]))
+        self.assertEqual(ids, WALL_IDS)
+        mac = server.load_config(ROOT / "config" / "slides.json")["slides"]
+        self.assertEqual(ids, [s["id"] for s in mac if s.get("enabled", True)])
 
     def test_wall_takes_the_base_slides_unchanged(self):
         base = {s["id"]: s for s in server.load_config(ROOT / "config" / "slides.json")["slides"]}
@@ -107,7 +110,11 @@ class WallServer(unittest.TestCase):
             mock.patch.object(server, "PORT", cls.port),
             mock.patch.object(server, "EXTRA_HOSTS", {"wall.ops.markcheli.com"}),
             mock.patch.object(server, "EXTRA_ORIGINS", {"https://wall.ops.markcheli.com"}),
-            mock.patch.dict(server.SOURCES, {"quote": (lambda o: {"quote": "q", "author": "a"}, 60)}),
+            mock.patch.dict(server.SOURCES, {"quote": (lambda o: {"quote": "q", "author": "a"}, 60),
+                                             "tasks": (lambda o: {"titles": ["secret plan"]}, 60),
+                                             "money": (lambda o: {"total": 1}, 60)}),
+            mock.patch.dict("os.environ", {"AMBIENT_SECRET_KNOWLEDGE": KEY}),
+            mock.patch.object(server, "KNOWLEDGE_PROXY", ""),
         ]
         for p in cls.patches:
             p.start()
@@ -137,12 +144,82 @@ class WallServer(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"null")
 
-    def test_config_lists_only_the_six(self):
+    def test_config_lists_the_walls_slides(self):
         code, cfg = self.req("/api/config", host="wall.ops.markcheli.com")
         self.assertEqual(code, 200)
-        self.assertEqual([s["id"] for s in cfg["slides"]], [i for i in [
-            "calendar", "quote", "temperature", "tasks", "onthisday", "knowledge", "presence", "money", "server",
-            "servermap", "server3d", "status"] if i in WALL_IDS])
+        self.assertEqual([s["id"] for s in cfg["slides"]], WALL_IDS)
+
+    def test_privacy_mode_hides_the_private_slides(self):
+        host = "wall.ops.markcheli.com"
+        self.assertEqual(self.req("/api/slide/tasks", host=host)[0], 200)
+        st.set_privacy(True)
+        try:
+            cfg = self.req("/api/config", host=host)[1]
+            self.assertTrue(cfg["_privacy"])   # what the knowledge slide follows to drop its text
+            self.assertEqual([s["id"] for s in cfg["slides"]], [i for i in WALL_IDS if i not in ("tasks", "money")])
+            for sid in ("tasks", "money"):
+                self.assertEqual(self.req(f"/api/slide/{sid}", host=host)[0], 403, sid)
+        finally:
+            st.set_privacy(False)
+
+    def test_knowledge_page_comes_through_without_the_key(self):
+        host = "wall.ops.markcheli.com"
+        asked = []
+
+        class Up(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append((self.path, self.headers.get("X-API-Key")))
+                body = json.dumps({"ambient_mode": "orbit", "email": "someone@example.com"}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors http://127.0.0.1:8765")
+                self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        self.assertEqual(self.req_raw("/api/graph", host), 404)   # off unless AMBIENT_KNOWLEDGE_PROXY is set
+        up = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Up)
+        threading.Thread(target=up.serve_forever, daemon=True).start()
+        try:
+            with mock.patch.object(server, "KNOWLEDGE_PROXY", f"http://127.0.0.1:{up.server_port}"):
+                src = server.src_knowledge({})["src"]
+                self.assertTrue(src.startswith("/ambient#key=kn_"))
+                self.assertNotIn(KEY, src)
+                r = urllib.request.Request(f"http://127.0.0.1:{self.port}/ambient", headers={"Host": host})
+                with urllib.request.urlopen(r, timeout=5) as resp:
+                    self.assertEqual(resp.headers["Content-Security-Policy"], "default-src 'self'; frame-ancestors 'self'")
+                    self.assertEqual(resp.headers["Cache-Control"], "no-store")
+                r = urllib.request.Request(f"http://127.0.0.1:{self.port}/assets/index-Ab_1.js", headers={"Host": host})
+                with urllib.request.urlopen(r, timeout=5) as resp:
+                    self.assertIn("immutable", resp.headers.get_all("Cache-Control")[0])
+                    self.assertEqual(len(resp.headers.get_all("Cache-Control")), 1)
+                self.assertEqual(self.req("/api/me", host=host), (200, {"ambient_mode": "orbit"}))   # not whose key it is
+                # The queries are the slide's own, whatever is asked; anything else never reaches the app.
+                self.req("/api/graph?scope=all&include_diary=true", host=host)
+                self.req("/api/graph/layout?scope=all", host=host)
+                self.assertEqual(asked, [
+                    ("/ambient", None), ("/assets/index-Ab_1.js", None), ("/api/me", KEY),
+                    ("/api/graph?scope=default&include_diary=false", KEY), ("/api/graph/layout?scope=default", KEY)])
+                asked.clear()
+                for p in ("/api/notes/maps/Home.md", "/api/search?q=x", "/assets/../api/me", "/api/recent"):
+                    self.assertEqual(self.req_raw(p, host), 404, p)
+                self.assertEqual(asked, [])
+            with mock.patch.object(server, "KNOWLEDGE_PROXY", "http://127.0.0.1:1"):
+                self.assertEqual(self.req("/api/graph", host=host), (502, {"error": "knowledge: URLError"}))
+        finally:
+            up.shutdown()
+            up.server_close()
+
+    def req_raw(self, path, host):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            c.request("GET", path, headers={"Host": host})
+            return c.getresponse().status
+        finally:
+            c.close()
 
     def test_left_out_slides_are_404(self):
         for sid in LEFT_OUT:

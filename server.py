@@ -35,6 +35,9 @@ Settings from the environment (all optional; unset = the Mac mini's behaviour, u
                           `op`. Without it and without `op` (Linux) the secret is just missing: no `security`, no `op`
   AMBIENT_PROMETHEUS_URL  the "server" slide queries this Prometheus itself (the queries in probe-metrics.sh)
                           instead of reading the files that probe leaves in AMBIENT_METRICS_DIR
+  AMBIENT_KNOWLEDGE_PROXY the knowledge app's address as this server reaches it. When set, the page gets the
+                          knowledge slide from this server (/ambient and the few paths that page needs, see
+                          knowledge_proxy) and the key stays here; unset, the browser opens the app itself with it
 """
 from __future__ import annotations
 
@@ -81,7 +84,8 @@ def settings(env=None) -> dict:
     return {"host": env.get("AMBIENT_HOST") or "127.0.0.1", "port": int(env.get("AMBIENT_PORT") or "8765"),
             "config": cfg if cfg.is_absolute() else ROOT / cfg,
             "hosts": hosts, "origins": origins,
-            "prometheus": (env.get("AMBIENT_PROMETHEUS_URL") or "").rstrip("/")}
+            "prometheus": (env.get("AMBIENT_PROMETHEUS_URL") or "").rstrip("/"),
+            "knowledge_proxy": (env.get("AMBIENT_KNOWLEDGE_PROXY") or "").rstrip("/")}
 
 
 _SETTINGS = settings()
@@ -89,6 +93,7 @@ CONFIG = _SETTINGS["config"]
 HOST, PORT = _SETTINGS["host"], _SETTINGS["port"]
 EXTRA_HOSTS, EXTRA_ORIGINS = _SETTINGS["hosts"], _SETTINGS["origins"]   # besides 127.0.0.1/localhost:PORT
 PROMETHEUS_URL = _SETTINGS["prometheus"]
+KNOWLEDGE_PROXY = _SETTINGS["knowledge_proxy"]
 TZ = ZoneInfo("America/New_York")
 OP = "/opt/homebrew/bin/op"
 
@@ -548,11 +553,56 @@ def src_knowledge(opts: dict) -> dict:
     iframe in web/slides/knowledge.js. The key goes only in the URL fragment: a fragment is never sent to any
     server, and the page reads it and sends it as an X-API-Key header itself. Never a query string (it would land in
     access logs). Privacy is the slide's business (`&privacy=1` in the fragment plus a postMessage), so this data
-    doesn't depend on privacy mode and can be cached for a long time."""
+    doesn't depend on privacy mode and can be cached for a long time.
+
+    With AMBIENT_KNOWLEDGE_PROXY (the wall server) the address is this server's own copy of the page and the key
+    never leaves the server: the page insists on something shaped like a key, so it gets a stand-in."""
     key = secret("knowledge")
     if not key:
         raise RuntimeError("no knowledge ambient key")
+    if KNOWLEDGE_PROXY:
+        return {"src": f"/ambient#key={KNOWLEDGE_STAND_IN}"}
     return {"src": f"{opts.get('url') or KNOWLEDGE_URL}#key={urllib.parse.quote(key, safe='')}"}
+
+
+KNOWLEDGE_STAND_IN = "kn_the-wall-server-adds-the-real-one"
+# What the ambient page asks for, and nothing else: path -> (path and query upstream, with the key?). The queries are
+# fixed here, so nobody on the network can use this server to ask the knowledge app for more than the slide shows.
+KNOWLEDGE_PATHS = {
+    "/ambient": ("/ambient", False),
+    "/theme-init.js": ("/theme-init.js", False),
+    "/favicon.svg": ("/favicon.svg", False),
+    "/manifest.webmanifest": ("/manifest.webmanifest", False),
+    "/api/me": ("/api/me", True),
+    "/api/graph": ("/api/graph?scope=default&include_diary=false", True),
+    "/api/graph/layout": ("/api/graph/layout?scope=default", True),
+}
+
+
+def knowledge_proxy(path: str) -> tuple[bytes, dict] | None:
+    """The knowledge app's answer for one of the ambient page's paths as (body, headers), with the key added on the
+    way out where it's needed. None when the path isn't one of them, or the slide isn't on this display."""
+    if not KNOWLEDGE_PROXY:
+        return None
+    if re.fullmatch(r"/assets/[\w-][\w.-]*", path):
+        upstream, keyed = path, False
+    elif path in KNOWLEDGE_PATHS:
+        upstream, keyed = KNOWLEDGE_PATHS[path]
+    else:
+        return None
+    if not any(s.get("source") == "knowledge" and available(s) for s in load_config()["slides"]):
+        return None
+    hdr = {"User-Agent": "ambient-display/1.0", **({"X-API-Key": secret("knowledge")} if keyed else {})}
+    with urllib.request.urlopen(urllib.request.Request(KNOWLEDGE_PROXY + upstream, headers=hdr), timeout=20) as r:
+        body, got = r.read(), r.headers
+    if path == "/api/me":   # says who the key belongs to; the page only wants the flight mode
+        body = json.dumps({"ambient_mode": json.loads(body).get("ambient_mode")}).encode()
+    headers = {"Content-Type": got.get("Content-Type") or "application/octet-stream",
+               "Cache-Control": (got.get("Cache-Control") if path.startswith("/assets/") else None) or "no-store"}
+    csp = got.get("Content-Security-Policy")
+    if csp:   # the page is framed by this server's own slideshow, and by nothing else
+        headers["Content-Security-Policy"] = re.sub(r"frame-ancestors [^;]*", "frame-ancestors 'self'", csp)
+    return body, headers
 
 
 LOCAL_QUOTES = [  # fallback when ZenQuotes is down; same list as the daily report's
@@ -1171,6 +1221,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 log.warning("slide %s failed: %s", slide["id"], type(e).__name__)
                 return self._json({"error": f"{type(e).__name__}"}, 502)
+        if KNOWLEDGE_PROXY:
+            try:
+                page = knowledge_proxy(path)
+            except Exception as e:
+                log.warning("knowledge page %s failed: %s", path, type(e).__name__)
+                return self._json({"error": f"knowledge: {type(e).__name__}"}, 502)
+            if page:
+                body, headers = page
+                self.send_response(200)
+                for k, v in {**headers, "Content-Length": str(len(body))}.items():
+                    self.send_header(k, v)
+                super().end_headers()   # its own Cache-Control, not this server's
+                self.wfile.write(body)
+                return
         if path.endswith((".js", ".html", ".json", ".css")):
             self.extensions_map.update({".js": "text/javascript"})
         return super().do_GET()
