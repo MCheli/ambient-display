@@ -28,6 +28,12 @@ test("the key never lands in the query string", () => {
   }
 });
 
+test("the wall server's own copy of the page: a relative address works the same", () => {
+  const src = "/ambient#key=kn_stand-in", page = "https://wall.example/";
+  assert.equal(frameSrc(src, true), src + "&privacy=1");
+  assert.equal(frameOrigin(src, page), "https://wall.example");
+});
+
 test("messages go to the page's origin only", () => {
   assert.equal(frameOrigin(SRC), "https://knowledge.markcheli.com");
   assert.equal(frameOrigin(frameSrc(SRC, true)), "https://knowledge.markcheli.com");

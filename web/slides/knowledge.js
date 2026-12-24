@@ -2,6 +2,7 @@
 // full-screen iframe, no header, no border.
 // Data: source "knowledge" -> { src: "https://knowledge.markcheli.com/ambient#key=kn_…" }. The key is only ever in
 // the fragment: the browser never sends a fragment anywhere, the page reads it and uses it as an X-API-Key header.
+// On the wall server the address is the server's own "/ambient" with a stand-in key; the server adds the real one.
 //
 // Privacy: this slide is NOT "private" (Mark's call: the knowledge web stays up in privacy mode, just without the
 // snippets of text). It follows the display's privacy state instead: `&privacy=1` in the fragment when the frame is
@@ -27,7 +28,7 @@ export function frameSrc(src, privacy) {
   if (privacy) parts.push("privacy=1");
   return base + (parts.length ? "#" + parts.join("&") : "");
 }
-export const frameOrigin = src => new URL(src).origin;
+export const frameOrigin = (src, page = globalThis.location?.href) => new URL(src, page).origin;
 
 let frame = null, frameFor = null, told = null;   // the one iframe, the data.src it was made for, the privacy it was last told
 

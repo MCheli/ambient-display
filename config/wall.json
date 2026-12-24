@@ -1,5 +1,5 @@
 {
-  "_about": "The wall display (the server's copy, homelab-k8s apps/ambient-wall, wall.ops.markcheli.com): config/slides.json with only the slides listed in keep, in that file's order and with its options, so they are written once. Left out on purpose because guests can read a wall: tasks (To do), money (Spending), presence (Around the house); knowledge, because its data hands the browser a key; servermap and status are off anyway. Add an id to keep to put a slide on the wall.",
+  "_about": "The wall display (the server's copy, homelab-k8s apps/ambient-wall, wall.ops.markcheli.com): config/slides.json with only the slides listed in keep, in that file's order and with its options, so they are written once. Since 2026-12-24 that is every slide the Mac mini shows (Mark's experiment). The page has no login, so anyone on the home network who opens it sees them, To do and Spending included; privacy mode leaves those two out and hides the note text, as on the Mac. servermap and status are off on the Mac too. Take an id out of keep to take a slide off the wall.",
   "base": "slides.json",
-  "keep": ["calendar", "quote", "temperature", "onthisday", "server", "server3d"]
+  "keep": ["calendar", "quote", "temperature", "tasks", "onthisday", "knowledge", "presence", "money", "server", "server3d"]
 }
