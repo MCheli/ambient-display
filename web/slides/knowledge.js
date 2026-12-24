@@ -11,6 +11,8 @@
 //
 // The iframe is made once and kept alive across rotations: it lives beside the layers in #stage and fades with
 // this slide's layer (the page needs 2–3 s for its first layout, and the graph keeps drifting between showings).
+// On the wall server's own copy the page is told when it is out of sight and stops drawing then: a Raspberry Pi has
+// better things to do than fly a hidden camera. The Mac keeps it drifting.
 // Moving an iframe in the DOM reloads it, so it is never moved; the layer itself stays empty (transparent).
 import { onPrivacy, privacyOn } from "../lib.js";
 
@@ -30,12 +32,20 @@ export function frameSrc(src, privacy) {
 }
 export const frameOrigin = (src, page = globalThis.location?.href) => new URL(src, page).origin;
 
+export const pausesHidden = src => String(src).startsWith("/");   // only the wall server hands out a relative address
+
 let frame = null, frameFor = null, told = null;   // the one iframe, the data.src it was made for, the privacy it was last told
+let seen = null;                                  // ... and whether it was last told it is on screen
 
 function tell(privacy) {
   if (!frame?.contentWindow || told === privacy) return;
   told = privacy;
   frame.contentWindow.postMessage({ type: "privacy", value: privacy }, frameOrigin(frameFor));
+}
+function tellSeen(on) {
+  if (!frame?.contentWindow || seen === on || !pausesHidden(frameFor)) return;
+  seen = on;
+  frame.contentWindow.postMessage({ type: "visible", value: on }, frameOrigin(frameFor));
 }
 if (typeof document !== "undefined") onPrivacy(tell);   // (node runs the pure helpers in tests)
 
@@ -50,7 +60,7 @@ function makeFrame(src, stage) {
   told = privacyOn();
   frame.src = frameSrc(src, told);
   // The page may have missed a message sent before it was listening: say it again once it has loaded.
-  frame.addEventListener("load", () => { told = null; tell(privacyOn()); });
+  frame.addEventListener("load", () => { told = seen = null; tell(privacyOn()); tellSeen(frame.classList.contains("on")); });
   stage.appendChild(frame);
   return frame;
 }
@@ -62,7 +72,7 @@ export async function render(el, data, slide) {
   else tell(privacyOn());
   frame.style.setProperty("--fade", el.style.getPropertyValue("--fade") || "1200ms");
   // Follow this showing's layer: visible while the layer is "on", gone when the layer is taken down.
-  const sync = () => frame.classList.toggle("on", el.classList.contains("on") && el.isConnected);
+  const sync = () => tellSeen(frame.classList.toggle("on", el.classList.contains("on") && el.isConnected));
   const onClass = new MutationObserver(sync);
   onClass.observe(el, { attributes: true, attributeFilter: ["class"] });
   const onGone = new MutationObserver(() => { if (!el.isConnected) { sync(); onClass.disconnect(); onGone.disconnect(); } });
