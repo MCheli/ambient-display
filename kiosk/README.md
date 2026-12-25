@@ -19,12 +19,13 @@ straight to Home Assistant's address at home, so that part works without the int
 |---|---|---|
 | `wall-browser.service` | desktop user | Chromium in full screen with `extension/`, started again whenever it ends |
 | `wall-watch.timer` | desktop user | every minute: logs memory, restarts the browser if it grows too big, opens too many files, stops answering or stops drawing |
-| `wall-nightly.timer` | root | 4 AM: system updates, newest `main` of this repo, then a restart of the whole Pi |
+| `wall-nightly.timer` | root | 4 AM: system updates, newest `main` of this repo, then a restart of the whole Pi. Not when the Pi started under 30 minutes ago or its clock isn't synchronised (`pi/due.sh`): without a clock battery, the clock correction after a power cut would otherwise fire it at once |
 | `wall-check.timer` | root | 2 min after a start: keeps last night's code only if the screen works, otherwise goes back |
 | watchdog | systemd | the Pi's hardware watchdog restarts it if the whole system hangs |
 
 Logs: `python3 /opt/wall-kiosk/kiosk/pi/watch.py --report` (memory so far), `/var/lib/wall-kiosk/nightly.log`
-(updates), `journalctl --user -u wall-browser`. Limits: `~/.config/wall-kiosk.env` (see `pi/watch.py`).
+(updates), `journalctl --user -u wall-browser`. The nightly job by hand, now: `sudo touch /run/wall-kiosk-nightly-now &&
+sudo systemctl start wall-nightly` (without the file it still checks `due.sh`). Limits: `~/.config/wall-kiosk.env` (see `pi/watch.py`).
 
 A system update that breaks the start, or a power cut in the middle of one, is not undone by itself: that needs the
 two-copy image (AI Context note "Pi wall displays plan"), parked for now.
