@@ -28,9 +28,9 @@ as_user() { runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$(id -u "$user"
 as_user daemon-reload
 as_user --quiet enable wall-browser.service wall-watch.timer
 
-# The system's part: nightly updates and restart, the check after an update, the watchdog. The two scripts run from a
+# The system's part: nightly updates and restart, the check after an update, the watchdog. The scripts run from a
 # copy outside the repo, so a broken update of the repo can't take away the script that undoes it.
-install -D -m 755 -t /usr/local/lib/wall-kiosk "$here"/{nightly,check}.sh
+install -D -m 755 -t /usr/local/lib/wall-kiosk "$here"/{nightly,check,due}.sh
 install -m 644 "$here"/units/wall-{nightly,check}.{service,timer} /etc/systemd/system/
 install -D -m 644 "$here/units/watchdog.conf" /etc/systemd/system.conf.d/wall-kiosk.conf
 systemctl daemon-reload
