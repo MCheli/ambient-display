@@ -169,7 +169,8 @@ class WallServer(unittest.TestCase):
         class Up(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 asked.append((self.path, self.headers.get("X-API-Key")))
-                body = json.dumps({"ambient_mode": "orbit", "email": "someone@example.com"}).encode()
+                body = json.dumps({"ambient_mode": "orbit", "email": "someone@example.com",
+                                   "nodes": [{"id": "a.md", "title": "A", "summary_short": "what the note says"}]}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors http://127.0.0.1:8765")
@@ -203,6 +204,14 @@ class WallServer(unittest.TestCase):
                 self.assertEqual(asked, [
                     ("/ambient", None), ("/assets/index-Ab_1.js", None), ("/api/me", KEY),
                     ("/api/graph?scope=default&include_diary=false", KEY), ("/api/graph/layout?scope=default", KEY)])
+                asked.clear()
+                # Privacy mode: the graph keeps its titles and loses the notes' text on the way out.
+                self.assertEqual(self.req("/api/graph", host=host)[1]["nodes"][0]["summary_short"], "what the note says")
+                st.set_privacy(True)
+                try:
+                    self.assertEqual(self.req("/api/graph", host=host)[1]["nodes"], [{"id": "a.md", "title": "A"}])
+                finally:
+                    st.set_privacy(False)
                 asked.clear()
                 for p in ("/api/notes/maps/Home.md", "/api/search?q=x", "/assets/../api/me", "/api/recent"):
                     self.assertEqual(self.req_raw(p, host), 404, p)
