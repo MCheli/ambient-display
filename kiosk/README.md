@@ -19,13 +19,23 @@ straight to Home Assistant's address at home, so that part works without the int
 |---|---|---|
 | `wall-browser.service` | desktop user | Chromium in full screen with `extension/`, started again whenever it ends |
 | `wall-watch.timer` | desktop user | every minute: logs memory, restarts the browser if it grows too big, opens too many files, stops answering or stops drawing |
-| `wall-nightly.timer` | root | 4 AM: system updates, newest `main` of this repo, then a restart of the whole Pi. Not when the Pi started under 30 minutes ago or its clock isn't synchronised (`pi/due.sh`): without a clock battery, the clock correction after a power cut would otherwise fire it at once |
+| `wall-nightly.timer` | root | 4 AM: system updates, newest `main` of this repo if GitHub signed it (below), then a restart of the whole Pi. Not when the Pi started under 30 minutes ago or its clock isn't synchronised (`pi/due.sh`): without a clock battery, the clock correction after a power cut would otherwise fire it at once |
 | `wall-check.timer` | root | 2 min after a start: keeps last night's code only if the screen works, otherwise goes back |
 | watchdog | systemd | the Pi's hardware watchdog restarts it if the whole system hangs |
 
 Logs: `python3 /opt/wall-kiosk/kiosk/pi/watch.py --report` (memory so far), `/var/lib/wall-kiosk/nightly.log`
 (updates), `journalctl --user -u wall-browser`. The nightly job by hand, now: `sudo touch /run/wall-kiosk-nightly-now &&
 sudo systemctl start wall-nightly` (without the file it still checks `due.sh`). Limits: `~/.config/wall-kiosk.env` (see `pi/watch.py`).
+
+**Only signed code goes in.** Before it takes a new `main`, `pi/signed.sh` checks that GitHub signed every commit since the
+installed one. Every merge on GitHub is signed by GitHub itself (`gh` and the API too), so merges just work; a direct push
+or a rewritten `main` is refused and the Pi stays on what it has. The trusted key is `pi/github-web-flow.gpg`
+(<https://github.com/web-flow.gpg>); a new one must arrive in a commit signed with the old one. It doesn't help against
+someone who can merge in this GitHub account. To take an unsigned `main` after reading it: put its newest commit's full
+id in `/var/lib/wall-kiosk/accepted`.
+
+**What it tells you:** with an Uptime Kuma push address in `/var/lib/wall-kiosk/alert-url` (root only, never in the
+repo), each night reports there: "down" when it refused an update or went back from one, "up" otherwise.
 
 A system update that breaks the start, or a power cut in the middle of one, is not undone by itself: that needs the
 two-copy image (AI Context note "Pi wall displays plan"), parked for now.

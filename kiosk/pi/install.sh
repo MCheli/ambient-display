@@ -12,7 +12,7 @@ user=${1:-$(cat "$state/user" 2>/dev/null || true)}
 echo "$user" > "$state/user"
 
 need=()
-for c in chromium git python3; do command -v "$c" >/dev/null || need+=("$c"); done
+for c in chromium git python3 curl gpgv; do command -v "$c" >/dev/null || need+=("$c"); done
 [[ -n $(fc-list ":charset=1f382" 2>/dev/null) ]] || need+=(fonts-noto-color-emoji)   # weather and birthday signs
 (( ${#need[@]} == 0 )) || { apt-get update; apt-get install -y "${need[@]}"; }
 
@@ -30,7 +30,8 @@ as_user --quiet enable wall-browser.service wall-watch.timer
 
 # The system's part: nightly updates and restart, the check after an update, the watchdog. The scripts run from a
 # copy outside the repo, so a broken update of the repo can't take away the script that undoes it.
-install -D -m 755 -t /usr/local/lib/wall-kiosk "$here"/{nightly,check,due}.sh
+install -D -m 755 -t /usr/local/lib/wall-kiosk "$here"/{nightly,check,due,signed}.sh
+install -m 644 -t /usr/local/lib/wall-kiosk "$here/github-web-flow.gpg"
 install -m 644 "$here"/units/wall-{nightly,check}.{service,timer} /etc/systemd/system/
 install -D -m 644 "$here/units/watchdog.conf" /etc/systemd/system.conf.d/wall-kiosk.conf
 systemctl daemon-reload
