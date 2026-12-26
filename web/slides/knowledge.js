@@ -7,7 +7,8 @@
 // Privacy: this slide is NOT "private" (Mark's call: the knowledge web stays up in privacy mode, just without the
 // snippets of text). It follows the display's privacy state instead: `&privacy=1` in the fragment when the frame is
 // made, and a postMessage {type: "privacy", value} to the page whenever the state changes afterwards (lib.js
-// privacyOn / onPrivacy, fed by /api/config every 5 s), so no reload.
+// privacyOn / onPrivacy, fed by /api/config every 5 s), so no reload. The wall server also leaves the snippets out
+// of the graph it hands over in privacy mode, so there the frame is made again when privacy mode ends.
 //
 // The iframe is made once and kept alive across rotations: it lives beside the layers in #stage and fades with
 // this slide's layer (the page needs 2–3 s for its first layout, and the graph keeps drifting between showings).
@@ -39,6 +40,13 @@ let seen = null;                                  // ... and whether it was last
 
 function tell(privacy) {
   if (!frame?.contentWindow || told === privacy) return;
+  if (told === true && !privacy && pausesHidden(frameFor)) {
+    // The wall server keeps the snippets out of the graph while privacy mode is on, so the page it loaded then
+    // has none to show: a fresh frame fetches them.
+    const stage = frame.parentElement, on = frame.classList.contains("on");
+    makeFrame(frameFor, stage).classList.toggle("on", on);
+    return;
+  }
   told = privacy;
   frame.contentWindow.postMessage({ type: "privacy", value: privacy }, frameOrigin(frameFor));
 }

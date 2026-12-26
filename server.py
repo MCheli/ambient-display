@@ -646,6 +646,12 @@ def knowledge_proxy(path: str) -> tuple[bytes, dict] | None:
         body, got = r.read(), r.headers
     if path == "/api/me":   # says who the key belongs to; the page only wants the flight mode
         body = json.dumps({"ambient_mode": json.loads(body).get("ambient_mode")}).encode()
+    if path == "/api/graph" and st.privacy_on():   # titles only, as the page shows it then: the text stays here
+        graph = json.loads(body)
+        for node in graph.get("nodes") or [] if isinstance(graph, dict) else []:
+            if isinstance(node, dict):
+                node.pop("summary_short", None)
+        body = json.dumps(graph).encode()
     headers = {"Content-Type": got.get("Content-Type") or "application/octet-stream",
                "Cache-Control": (got.get("Cache-Control") if path.startswith("/assets/") else None) or "no-store"}
     csp = got.get("Content-Security-Policy")
