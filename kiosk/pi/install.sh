@@ -30,7 +30,7 @@ as_user --quiet enable wall-browser.service wall-watch.timer
 
 # The system's part: nightly updates and restart, the check after an update, the watchdog. The scripts run from a
 # copy outside the repo, so a broken update of the repo can't take away the script that undoes it.
-install -D -m 755 -t /usr/local/lib/wall-kiosk "$here"/{nightly,check,due,signed}.sh
+install -D -m 755 -t /usr/local/lib/wall-kiosk "$here"/{nightly,check,due,signed,tell}.sh
 install -m 644 -t /usr/local/lib/wall-kiosk "$here/github-web-flow.gpg"
 install -m 644 "$here"/units/wall-{nightly,check}.{service,timer} /etc/systemd/system/
 install -D -m 644 "$here/units/watchdog.conf" /etc/systemd/system.conf.d/wall-kiosk.conf
