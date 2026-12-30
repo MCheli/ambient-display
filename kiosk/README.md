@@ -10,8 +10,9 @@ OS with the desktop and automatic sign-in; the Mac mini doesn't use any of this.
     sudo /opt/wall-kiosk/kiosk/pi/install.sh <desktop user>     # then restart the Pi
     sudo /opt/wall-kiosk/kiosk/pi/uninstall.sh                  # back to the normal desktop
 
-Home Assistant needs one sign-in, once, with a user that isn't an admin; the browser's own profile keeps it. The Pi goes
-straight to Home Assistant's address at home, so that part works without the internet.
+Home Assistant needs one sign-in, once, with a user that isn't an admin; the browser's own profile keeps it. It goes
+to `https://home.ops.markcheli.com`, the house server's encrypted way to Home Assistant, so nobody on the Wi-Fi can read the
+sign-in. That works without the internet, but not while the house server is down: then both pages show the clock.
 
 ## What runs
 

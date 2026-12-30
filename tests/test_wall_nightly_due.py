@@ -37,7 +37,7 @@ class Due(unittest.TestCase):
             self.assertIn("isn't synchronised", r.stdout)
 
     def test_the_installer_copies_it(self):
-        self.assertIn("{nightly,check,due,signed}.sh", (PI / "install.sh").read_text())
+        self.assertIn("{nightly,check,due,signed,tell}.sh", (PI / "install.sh").read_text())
         self.assertTrue(DUE.stat().st_mode & 0o111, "due.sh must be executable")
 
 

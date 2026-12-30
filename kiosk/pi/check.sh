@@ -22,6 +22,7 @@ say "check: the screen doesn't work with ${now:0:7}, back to ${old:0:7}"
 echo "$now" > "$state/bad"
 git -C "$app" reset --quiet --hard "$old" && "$app/kiosk/pi/install.sh"
 rm -f "$state/previous"
+/usr/local/lib/wall-kiosk/tell.sh down "Pi wall screen didn't work with ${now:0:7} and went back to ${old:0:7}."
 runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$(id -u "$user")" systemctl --user restart wall-browser.service
 exit 0
 }
