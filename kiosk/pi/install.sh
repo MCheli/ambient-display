@@ -16,9 +16,9 @@ for c in chromium git python3 curl gpgv; do command -v "$c" >/dev/null || need+=
 [[ -n $(fc-list ":charset=1f382" 2>/dev/null) ]] || need+=(fonts-noto-color-emoji)   # weather and birthday signs
 (( ${#need[@]} == 0 )) || { apt-get update; apt-get install -y "${need[@]}"; }
 
-# The slides' address is only for this house and isn't in public DNS.
+# Both pages' addresses are only for this house and aren't in public DNS.
 sed -i '/# wall-kiosk$/d' /etc/hosts
-echo "192.168.1.179 wall.ops.markcheli.com # wall-kiosk" >> /etc/hosts
+echo "192.168.1.179 wall.ops.markcheli.com home.ops.markcheli.com # wall-kiosk" >> /etc/hosts
 
 # The desktop user's part: browser and minute check
 units=$home/.config/systemd/user

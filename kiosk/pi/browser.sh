@@ -6,13 +6,16 @@
 here=$(dirname "$(readlink -f "$0")")
 home="$HOME/.local/share/wall-kiosk"
 
-# Chromium keeps its own copy of an extension's scripts until the version number changes, so run a copy whose version
-# is made from what the files say. An update then takes effect at the next start.
+# Chromium keeps its own copy of an extension's scripts until the version number changes, and of its worker (sw.js and
+# the config.js it imports) even then, until the worker's file has another name. So run a copy whose version and worker
+# name are made from what the files say. An update then takes effect at the next start.
 rm -rf "$home/extension"
 mkdir -p "$home/profile"
 cp -r "$here/../extension" "$home/extension"
 sum=$(cat "$here"/../extension/* | cksum | cut -d' ' -f1)
 sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"1.$((sum / 65536)).$((sum % 65536))\"/" "$home/extension/manifest.json"
+mv "$home/extension/sw.js" "$home/extension/sw-$sum.js"
+sed -i "s/\"sw\.js\"/\"sw-$sum.js\"/" "$home/extension/manifest.json"
 
 exec chromium \
   --kiosk --start-fullscreen --ozone-platform=wayland \
