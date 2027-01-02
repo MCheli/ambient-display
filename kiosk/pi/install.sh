@@ -16,6 +16,16 @@ for c in chromium git python3 curl gpgv; do command -v "$c" >/dev/null || need+=
 [[ -n $(fc-list ":charset=1f382" 2>/dev/null) ]] || need+=(fonts-noto-color-emoji)   # weather and birthday signs
 (( ${#need[@]} == 0 )) || { apt-get update; apt-get install -y "${need[@]}"; }
 
+# A screen on a newer Raspberry Pi OS (a card from new-card.sh): sign in to the desktop by itself, no first-start
+# wizard, never blank the screen. The first screen (bookworm) was set up by hand and stays exactly as it is.
+if [[ $(. /etc/os-release && echo "$VERSION_CODENAME") != bookworm ]]; then
+  grep -qx "autologin-user=$user" /etc/lightdm/lightdm.conf || SUDO_USER=$user raspi-config nonint do_boot_behaviour B4
+  rm -f /etc/xdg/autostart/piwiz.desktop
+  for f in "$home/.config/labwc/autostart" /etc/xdg/labwc-greeter/autostart; do
+    if [[ -f $f ]]; then sed -i '/swayidle/d' "$f"; fi
+  done
+fi
+
 # Both pages' addresses are only for this house and aren't in public DNS.
 sed -i '/# wall-kiosk$/d' /etc/hosts
 echo "192.168.1.179 wall.ops.markcheli.com home.ops.markcheli.com # wall-kiosk" >> /etc/hosts

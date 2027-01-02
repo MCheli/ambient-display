@@ -13,7 +13,15 @@ rm -rf "$home/extension"
 mkdir -p "$home/profile"
 cp -r "$here/../extension" "$home/extension"
 sum=$(cat "$here"/../extension/* | cksum | cut -d' ' -f1)
-sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"1.$((sum / 65536)).$((sum % 65536))\"/" "$home/extension/manifest.json"
+# A version is never used twice: Chromium 156 (trixie) remembers the first version it set up a worker for, and when the
+# extension comes back to exactly that one (an update undone, say) it wakes the old worker, whose file is gone, and
+# nothing runs. So any change of the files, back or forward, puts the first number up by one.
+version=1.$((sum / 65536)).$((sum % 65536))
+if read -r last_sum last < "$home/extension-version" 2>/dev/null; then
+  if [ "$last_sum" = "$sum" ]; then version=$last; else version=$((${last%%.*} + 1)).$((sum / 65536)).$((sum % 65536)); fi
+fi
+echo "$sum $version" > "$home/extension-version"
+sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$version\"/" "$home/extension/manifest.json"
 mv "$home/extension/sw.js" "$home/extension/sw-$sum.js"
 sed -i "s/\"sw\.js\"/\"sw-$sum.js\"/" "$home/extension/manifest.json"
 
