@@ -10,6 +10,36 @@ OS with the desktop and automatic sign-in; the Mac mini doesn't use any of this.
     sudo /opt/wall-kiosk/kiosk/pi/install.sh <desktop user>     # then restart the Pi
     sudo /opt/wall-kiosk/kiosk/pi/uninstall.sh                  # back to the normal desktop
 
+## A further screen
+
+A fresh memory card, written on a wall screen that already works (its card slot is free; it starts from its SSD).
+
+**Mark:** put the card (16 GB or more; everything on it is erased) in the working screen's slot. Later, with the new
+screen switched off, move the card over and switch it on. Within about 15 minutes it shows the slides. Then the one
+Home Assistant sign-in below, with a USB keyboard.
+
+**Us, over ssh on the working screen:**
+
+    sudo /opt/wall-kiosk/kiosk/pi/new-card.sh /dev/mmcblk0 kitchen         # shows what would be erased, changes nothing
+    sudo /opt/wall-kiosk/kiosk/pi/new-card.sh --yes /dev/mmcblk0 kitchen   # erases and writes the card
+
+`pi/new-card.sh` refuses anything but a whole memory card or USB disk of 8 GB or more that this system doesn't run
+from. It takes the current "Raspberry Pi OS (64-bit)" for the Pi 5 from Raspberry Pi's own list (the one Raspberry Pi
+Imager uses), downloads it to `/var/cache/wall-kiosk`, writes it and reads the card back against the list's checksum.
+Then it presets the card. cloud-init does the system part at the first start (`user-data` on the card: name
+`wall-kitchen`, user mcheli with this screen's ssh keys, no password, sudo without one, ssh with keys only, US
+settings). This screen's Wi-Fi profile goes straight onto the card's system partition, root only, never onto the FAT
+partition. The card also gets the note that makes userconf-pi sign in by itself and drop the first-start wizard, a copy
+of this screen's checkout in `/opt/wall-kiosk` (origin still GitHub), and `wall-first-start.service`. At the first
+start, `pi/first-start.sh` waits for cloud-init and the network, runs `install.sh mcheli` and restarts into the wall
+screen. After a failure or a power cut it tries again a minute later or at the next start. Its log is
+`/var/log/wall-first-start.log`. `new-card.sh --image` shows which image it would take, `--user-data kitchen` what
+cloud-init would get.
+
+On a newer system than the first screen's bookworm, `install.sh` itself sees to the automatic sign-in, no wizard and no
+screen blanking. Tried on an emulated Pi (qemu, see the pull request "Wall screen: prepare a memory card for a further
+screen"); not yet on a real Pi: the Wi-Fi radio, the touch screen and the Pi's own start from the card.
+
 Home Assistant needs one sign-in, once, with a user that isn't an admin; the browser's own profile keeps it. It goes
 to `https://home.ops.markcheli.com`, the house server's encrypted way to Home Assistant, so nobody on the Wi-Fi can read the
 sign-in. That works without the internet, but not while the house server is down: then both pages show the clock.

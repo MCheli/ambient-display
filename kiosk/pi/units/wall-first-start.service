@@ -1,0 +1,16 @@
+# System unit, only on a card new-card.sh made: the first start installs the wall screen (first-start.sh), then restarts.
+[Unit]
+Description=Wall screen first start
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/wall-kiosk/first-start-done
+StartLimitIntervalSec=0
+
+# Not a oneshot: multi-user.target would wait for it, and cloud-init's last stage waits for multi-user.target.
+[Service]
+ExecStart=/opt/wall-kiosk/kiosk/pi/first-start.sh
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target
